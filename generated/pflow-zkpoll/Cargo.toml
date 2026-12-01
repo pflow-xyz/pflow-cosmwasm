@@ -21,6 +21,9 @@ cw-storage-plus = "=3.0.1"
 sha2 = "0.10"
 thiserror = "2"
 
-[dev-dependencies]
+# Native only: the tests' chain and harness. Kept off wasm32 so a build that
+# resolves one feature set per target (Bazel's crate_universe) does not give
+# the contract's cosmwasm-std cw-multi-test's `staking`.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 cw-multi-test = "=3.0.1"
 pflow-cosmwasm-harness = { path = "../../harness" }

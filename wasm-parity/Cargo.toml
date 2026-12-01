@@ -6,12 +6,13 @@ license = "MIT"
 publish = false
 description = "The parity walks and the conformance vectors against the built .wasm contracts, run in cosmwasm-vm"
 
-[dependencies]
+# Native only (never built for wasm32): see harness/Cargo.toml.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cosmwasm-std = "=3.0.11"
 cosmwasm-vm = "=3.0.11"
 pflow-cosmwasm-harness = { path = "../harness" }
 serde_json = "1"
 
-[dev-dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 pflow-cosmwasm = { path = ".." }
 pflow-cosmwasm-conformance = { path = "../conformance" }

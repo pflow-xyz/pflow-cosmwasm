@@ -13,16 +13,33 @@ row.
 - `MODULE.bazel`: rules_rust 0.75.0, Rust 1.99.1 (rust-toolchain.toml) with
   the `wasm32-unknown-unknown` standard library, Bazel 7.6.1; the same lines
   as pflow-rs, so actions share remote-cache keys.
-- **pflow-rs comes in as a crate_universe git dependency**: Cargo.lock's
-  git source at the rev Cargo.toml pins (80a055f), so Bazel builds exactly
-  the pflow-tokenmodel, pflow-contract-manifest etc. that cargo does, and the
-  two pins cannot drift (there is only one). It is not yet a
-  `bazel_dep` + `git_override`: 80a055f has no MODULE.bazel. Once pflow-rs's
-  `feat/bazel` is on main, bump the Cargo rev to it and add
-  `bazel_dep(name = "pflow_rs")` + `git_override(commit = <that rev>)` for
-  `@pflow_rs//standards:standards.bzl` and its vectors slices; then delete
-  `bazel/standards.bzl` and `bazel/tools/conformance_split.rs` (copies) and
-  add a test that the two pins are equal.
+- **pflow-rs comes in twice, at one rev.** Its crates are a crate_universe
+  git dependency: Cargo.lock's git source at the rev Cargo.toml pins
+  (13d15fa), so Bazel builds exactly the pflow-tokenmodel,
+  pflow-contract-manifest etc. that cargo does. Its Bazel module is a
+  `bazel_dep(name = "pflow_rs")` + `git_override(commit = 13d15fa…)`, for
+  `@pflow_rs//standards:standards.bzl` (`STANDARDS`, `LEGACY_NETS`,
+  `standard_id`, `net_slug`, `std_tags`), which `bazel/standards.bzl`
+  re-exports beside the CosmWasm-only `standard_dir`; the copied lists are
+  gone. `//:pins_test` (`bazel/pins_test.sh`) fails unless every Cargo.toml
+  rev is the `git_override` commit and `bazel/pflow_rs_version.env` is the
+  module's version.
+- **Only Starlark crosses the module boundary.** pflow-rs's MODULE.bazel
+  calls `crate.from_cargo(name = "crates")` with no `lockfile`, and
+  rules_rust 0.75 refuses that in a non-root module ("Transitive
+  crate_universe repositories must ship a `lockfile = ...`"); the two hubs
+  also share the name `crates`. So this repo's crate extension is
+  `use_extension(..., isolate = True)` (`.bazelrc`:
+  `common --experimental_isolated_extension_usages`), and pflow-rs's is never
+  evaluated: loading a `.bzl` file does not need it, but any pflow-rs package
+  that builds Rust does. That is why the conformance splitter
+  (`bazel/tools/conformance_split.rs`) is still a copy of pflow-rs's
+  `crates/pflow-cel/examples/conformance_split.rs`: referencing that source
+  loads its package, which evaluates pflow-rs's crates and fails. Once
+  pflow-rs's `crate.from_cargo` ships a `lockfile` (or its crate extension
+  is a `dev_dependency`), drop the copy and the isolation flag, and build
+  pflow-rs's `//crates/pflow-cel:conformance_split` or use
+  `//backends/cel:split` directly.
 - One patch, through a crate annotation: pflow-solidity `include_str!`s
   pflow-cel's `testdata/conformance.json` by a path outside its own crate,
   and crate_universe vendors each crate on its own.
@@ -59,16 +76,19 @@ row.
   It is not byte-identical to the cargo build, and is not meant to be (ERC20:
   327,145 bytes after wasm-opt, cargo's 327,227). What is checked is
   cosmwasm-check plus the parity walks and the vectors in cosmwasm-vm.
-- **Known difference:** the Bazel `.wasm` exports `requires_staking`, and
-  cargo's does not. crate_universe resolves one feature set per platform
-  across the whole workspace, dev-dependencies included, so cosmwasm-std gets
-  `staking` (from cw-multi-test) in the wasm32 build too. Cargo builds the
-  contract alone, so it does not. The contracts use no staking API, and
-  cosmwasm-check's default capabilities include staking. But a chain without
-  the capability would refuse the Bazel build and accept cargo's. Ship
-  cargo's `.wasm` (`make wasm`) until this is fixed: for example, a separate
-  crate_universe repo for the contracts' wasm32 build, from a manifest
-  without dev-dependencies.
+- **Same capabilities as cargo's.** The Bazel `.wasm` exported
+  `requires_staking` and cargo's did not: crate_universe resolves features
+  per target triple across the whole workspace, dev-dependencies included,
+  and cw-multi-test (a dev-dependency of every contract, and a dependency of
+  the harness) turns on cosmwasm-std's `staking`, as cosmwasm-vm does in
+  wasm-parity. Every native-only dependency is now declared under
+  `[target.'cfg(not(target_arch = "wasm32"))'.…]` (the generator's contract
+  Cargo.toml; `harness/`, `conformance/`, `wasm-parity/`), which cargo
+  treats exactly as before. crate_universe then resolves cosmwasm-std for
+  `wasm32-unknown-unknown` without `staking` (MODULE.bazel.lock:
+  `crate_features = [...] + select({<native triples>: ["staking"]})`), and
+  the Bazel `ERC20.wasm` exports only `requires_iterator`, as cargo's does.
+  No second crate_universe repo and no feature override.
 
 Per standard (`//backends/cosmwasm`, `cosmwasm.bzl`; every target tagged
 `std:<Name>` and `backend:cosmwasm`):
@@ -91,9 +111,9 @@ alias). So each row links only its own contract, and a change to one contract
 re-runs only its own row. They do not link the conformance crate, which
 `include_str!`s the whole vectors file, so a vector edit would relink every
 row. Instead they look the standard up in `standards::all()` themselves and
-read `skip.json` as data. `:split` (`bazel/tools/conformance_split.rs`) cuts
-the vectors per net and fails when `bazel/standards.bzl` and the file
-differ.
+read `skip.json` as data. `:split` (`bazel/tools/conformance_split.rs`, a
+copy of pflow-rs's, above) cuts the vectors per net and fails when
+pflow-rs's `standards.bzl` (at the pinned rev) and the file differ.
 
 The whole-file checks stay too: `//conformance:conformance_test` runs every
 vector against every contract, `skip.json` exactly, and holds
@@ -107,8 +127,7 @@ vector against every contract, `skip.json` exactly, and holds
   `scripts/tools.sh` pins), cosmwasm-check 3.0.11 (its crates.io `.crate`,
   sha256-pinned, built from the Cargo.lock it ships with its deps through
   crate_universe; a bin-only crate cannot be a crate_universe dependency).
-- Not: the `requires_staking` difference above (the build is hermetic, but
-  its feature set is not cargo's). The `sh_test`/genrule wrappers use the
+- Not: the `sh_test`/genrule wrappers use the
   host's bash and coreutils. The
   codegen's rustfmt is the toolchain's, found by name among
   `current_rustfmt_files`. Linux x86_64 is the only host exercised (gir, CI).

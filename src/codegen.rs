@@ -272,7 +272,10 @@ cosmwasm-std = {{ version = "{std}", features = ["std"] }}
 cw-storage-plus = "{storage}"
 {extra}thiserror = "2"
 
-[dev-dependencies]
+# Native only: the tests' chain and harness. Kept off wasm32 so a build that
+# resolves one feature set per target (Bazel's crate_universe) does not give
+# the contract's cosmwasm-std cw-multi-test's `staking`.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 cw-multi-test = "{mt}"
 pflow-cosmwasm-harness = {harness}
 "#,
