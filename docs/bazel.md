@@ -15,31 +15,28 @@ row.
   as pflow-rs, so actions share remote-cache keys.
 - **pflow-rs comes in twice, at one rev.** Its crates are a crate_universe
   git dependency: Cargo.lock's git source at the rev Cargo.toml pins
-  (13d15fa), so Bazel builds exactly the pflow-tokenmodel,
+  (ed15370), so Bazel builds exactly the pflow-tokenmodel,
   pflow-contract-manifest etc. that cargo does. Its Bazel module is a
-  `bazel_dep(name = "pflow_rs")` + `git_override(commit = 13d15fa…)`, for
+  `bazel_dep(name = "pflow_rs")` + `git_override(commit = ed15370…)`, for
   `@pflow_rs//standards:standards.bzl` (`STANDARDS`, `LEGACY_NETS`,
   `standard_id`, `net_slug`, `std_tags`), which `bazel/standards.bzl`
   re-exports beside the CosmWasm-only `standard_dir`; the copied lists are
   gone. `//:pins_test` (`bazel/pins_test.sh`) fails unless every Cargo.toml
   rev is the `git_override` commit and `bazel/pflow_rs_version.env` is the
   module's version.
-- **Only Starlark crosses the module boundary.** pflow-rs's MODULE.bazel
-  calls `crate.from_cargo(name = "crates")` with no `lockfile`, and
-  rules_rust 0.75 refuses that in a non-root module ("Transitive
-  crate_universe repositories must ship a `lockfile = ...`"); the two hubs
-  also share the name `crates`. So this repo's crate extension is
-  `use_extension(..., isolate = True)` (`.bazelrc`:
-  `common --experimental_isolated_extension_usages`), and pflow-rs's is never
-  evaluated: loading a `.bzl` file does not need it, but any pflow-rs package
-  that builds Rust does. That is why the conformance splitter
-  (`bazel/tools/conformance_split.rs`) is still a copy of pflow-rs's
-  `crates/pflow-cel/examples/conformance_split.rs`: referencing that source
-  loads its package, which evaluates pflow-rs's crates and fails. Once
-  pflow-rs's `crate.from_cargo` ships a `lockfile` (or its crate extension
-  is a `dev_dependency`), drop the copy and the isolation flag, and build
-  pflow-rs's `//crates/pflow-cel:conformance_split` or use
-  `//backends/cel:split` directly.
+- **pflow-rs's Rust targets build here.** Since ed15370 pflow-rs's
+  MODULE.bazel ships crate_universe's rendered resolution
+  (`crate.from_cargo(name = "pflow_rs_crates", lockfile =
+  "//:cargo-bazel-lock.json")`), which rules_rust 0.75 requires of a
+  non-root module and takes as it is, and its hub no longer shares this
+  repo's name `crates`. So this repo's crate extension is a plain
+  `use_extension` (no `isolate = True`, no
+  `--experimental_isolated_extension_usages`), and `:split` runs
+  pflow-rs's own `@pflow_rs//crates/pflow-cel:conformance_split` over this
+  repo's sha-pinned `conformance/testdata/conformance.json`; the copied
+  splitter is gone. (Before ed15370, loading any pflow-rs package that
+  builds Rust failed with "Transitive crate_universe repositories must ship
+  a `lockfile = ...`", hence the copy and the isolation.)
 - One patch, through a crate annotation: pflow-solidity `include_str!`s
   pflow-cel's `testdata/conformance.json` by a path outside its own crate,
   and crate_universe vendors each crate on its own.
@@ -111,8 +108,8 @@ alias). So each row links only its own contract, and a change to one contract
 re-runs only its own row. They do not link the conformance crate, which
 `include_str!`s the whole vectors file, so a vector edit would relink every
 row. Instead they look the standard up in `standards::all()` themselves and
-read `skip.json` as data. `:split` (`bazel/tools/conformance_split.rs`, a
-copy of pflow-rs's, above) cuts the vectors per net and fails when
+read `skip.json` as data. `:split` (pflow-rs's
+`//crates/pflow-cel:conformance_split`, above) cuts the vectors per net and fails when
 pflow-rs's `standards.bzl` (at the pinned rev) and the file differ.
 
 The whole-file checks stay too: `//conformance:conformance_test` runs every

@@ -19,13 +19,16 @@ MUTANTS=(
   "pflow-cosmwasm-conformance|conformance|generated/pflow-erc4626/src/contract.rs|s/map_or\(1, /map_or(2, /|ERC-4626's first clause names the wrong error, against the conformance vectors"
   "pflow-erc721|parity|generated/pflow-erc721/src/contract.rs|s/if o\.is_empty\(\) \{/if false \&\& o.is_empty() {/|OZ ownerOf answers address(0) for a token no one owns (no ERC721NonexistentToken)"
   "pflow-accesscontrolenumerable|parity|generated/pflow-accesscontrolenumerable/src/contract.rs|s/index \+ Uint256::one\(\)/index/|OZ getRoleMember reads the net's 1-based slot as 0-based"
+  "pflow-cosmwasm-conformance|conformance|generated/pflow-erc1155/src/contract.rs|s/    if !accepted \{/    if let Some(text) = p.effect_error.clone() {\n        return Err(ContractError::Refused { text });\n    }\n    if !accepted {/|reply names a failing effect over the receiver's refusal (conformance v5 receiver-refuses-effect)"
 )
 
 failed=0
 for m in "${MUTANTS[@]}"; do
   IFS='|' read -r pkg test file sub what <<<"$m"
   cp "$file" "$file.orig"
-  trap 'mv -f "$file.orig" "$file"' EXIT
+  # mv keeps the copy's mtime, older than the mutant's build: touch it, or
+  # cargo would go on using the mutant (until the file next changes).
+  trap 'mv -f "$file.orig" "$file"; touch "$file"' EXIT
   perl -0pi -e "$sub" "$file"
   if cmp -s "$file" "$file.orig"; then
     echo "mutants: '$what' did not apply to $file (generator output changed?)" >&2
@@ -37,6 +40,7 @@ for m in "${MUTANTS[@]}"; do
     echo "mutants: caught: $what ($pkg)"
   fi
   mv -f "$file.orig" "$file"
+  touch "$file"
   trap - EXIT
 done
 exit $failed
