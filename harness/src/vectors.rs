@@ -1,4 +1,4 @@
-//! pflow-cel's conformance vectors (v4) against a deployed contract, in
+//! pflow-cel's conformance vectors (v5) against a deployed contract, in
 //! cw-multi-test (`conformance/`) or cosmwasm-vm (`wasm-parity/`).
 //!
 //! A vector names a net, a transition, its bindings, `marking_in` and a
@@ -49,7 +49,7 @@ use crate::verdict::{agrees, refusal, unsendable};
 /// holds, in seconds.
 pub const MAX_TIME: u64 = u64::MAX / 1_000_000_000;
 
-/// The `not_a_call` classes (conformance v4, `not_a_call_classes`) no
+/// The `not_a_call` classes (conformance v5, `not_a_call_classes`) no
 /// CosmWasm message can express, each with why. `field_omitted` is not one:
 /// a struct field a message leaves out is its zero (`#[serde(default)]`),
 /// as the vector means.

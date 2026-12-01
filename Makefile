@@ -8,7 +8,7 @@
 #                   walks (seeded, held to pflow_tokenmodel::Runtime step by step; the
 #                   OpenZeppelin-named queries against the marking at deployment and
 #                   after each walk)
-#   conformance     pflow-cel's conformance vectors v4 (sha256-pinned), every one, against
+#   conformance     pflow-cel's conformance vectors v5 (sha256-pinned), every one, against
 #                   the contracts in cw-multi-test; conformance/skip.json lists exactly the
 #                   vectors that do not simply agree (a not_a_call vector by its shared
 #                   class), with reasons; then regenerates

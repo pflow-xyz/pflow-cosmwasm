@@ -1,4 +1,4 @@
-//! pflow-cel's conformance vectors (v4), every one, against the committed
+//! pflow-cel's conformance vectors (v5), every one, against the committed
 //! contracts in cw-multi-test (the runner is
 //! `pflow_cosmwasm_harness::vectors`).
 //!
@@ -115,7 +115,7 @@ fn every_vector() {
     let digest = format!("{:x}", Sha256::digest(VECTORS.as_bytes()));
     assert_eq!(
         digest, VECTORS_SHA256,
-        "testdata/conformance.json is not v4"
+        "testdata/conformance.json is not v5"
     );
     let doc = vectors();
     let suite = runner::suite(&doc);

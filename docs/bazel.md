@@ -15,9 +15,9 @@ row.
   as pflow-rs, so actions share remote-cache keys.
 - **pflow-rs comes in twice, at one rev.** Its crates are a crate_universe
   git dependency: Cargo.lock's git source at the rev Cargo.toml pins
-  (13d15fa), so Bazel builds exactly the pflow-tokenmodel,
+  (35f827f), so Bazel builds exactly the pflow-tokenmodel,
   pflow-contract-manifest etc. that cargo does. Its Bazel module is a
-  `bazel_dep(name = "pflow_rs")` + `git_override(commit = 13d15fa…)`, for
+  `bazel_dep(name = "pflow_rs")` + `git_override(commit = 35f827f…)`, for
   `@pflow_rs//standards:standards.bzl` (`STANDARDS`, `LEGACY_NETS`,
   `standard_id`, `net_slug`, `std_tags`), which `bazel/standards.bzl`
   re-exports beside the CosmWasm-only `standard_dir`; the copied lists are
@@ -25,7 +25,8 @@ row.
   rev is the `git_override` commit and `bazel/pflow_rs_version.env` is the
   module's version.
 - **Only Starlark crosses the module boundary.** pflow-rs's MODULE.bazel
-  calls `crate.from_cargo(name = "crates")` with no `lockfile`, and
+  calls `crate.from_cargo(name = "crates")` with no `lockfile` (still so
+  at 35f827f: `cargo_lockfile` only), and
   rules_rust 0.75 refuses that in a non-root module ("Transitive
   crate_universe repositories must ship a `lockfile = ...`"); the two hubs
   also share the name `crates`. So this repo's crate extension is

@@ -10,7 +10,7 @@ description = "Holds a generated CosmWasm contract to pflow's firing rule: seede
 # per-target feature resolution does not give the contracts' cosmwasm-std
 # cw-multi-test's `staking` (docs/bazel.md).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pflow-tokenmodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "13d15fa709127b031197835fc91a9856ccafb120" }
+pflow-tokenmodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "35f827f6706e46e9b5a7616afc138ec0ddc04a03" }
 cosmwasm-std = { version = "=3.0.11", features = ["std"] }
 cw-multi-test = "=3.0.1"
 serde_json = "1"

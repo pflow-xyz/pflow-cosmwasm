@@ -27,11 +27,11 @@ use pflow_cosmwasm_harness::vectors::{Class, Run};
 use pflow_tokenmodel::standards::{self, Standard};
 use serde_json::{json, Value};
 
-/// pflow-rs's `crates/pflow-cel/testdata/conformance.json` (v4, pflow-rs
-/// 13d15fa), the same bytes as go-pflow's `cel/testdata`.
+/// pflow-rs's `crates/pflow-cel/testdata/conformance.json` (v5, pflow-rs
+/// 35f827f), the same bytes as go-pflow's `cel/testdata`.
 pub const VECTORS: &str = include_str!("../testdata/conformance.json");
 /// The digest pflow-rs and go-pflow pin.
-pub const VECTORS_SHA256: &str = "aa494f68b828f147e2656c891dc6ba33699388a3fe45d3aeb81ad39cca4273a4";
+pub const VECTORS_SHA256: &str = "cc41a9b3041963527ee4cea6f77bf178ecd91ac5069608906b3ecd7db15ee379";
 /// The vectors not checked as agreeing, each with its reason.
 pub const SKIP: &str = include_str!("../skip.json");
 /// The realizations manifest, relative to the repository root.
