@@ -1,0 +1,168 @@
+{
+  "name": "tickets",
+  "version": "v1.0.0",
+  "states": [
+    {
+      "id": "seats",
+      "kind": "token",
+      "initial": 4,
+      "type": "int"
+    },
+    {
+      "id": "sold",
+      "kind": "token",
+      "initial": 0,
+      "type": "int"
+    },
+    {
+      "id": "open",
+      "kind": "token",
+      "initial": 1,
+      "type": "int"
+    },
+    {
+      "id": "paused",
+      "kind": "token",
+      "initial": 0,
+      "type": "int"
+    },
+    {
+      "id": "held",
+      "type": "map[address]uint256",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "buy"
+    },
+    {
+      "id": "buyPair"
+    },
+    {
+      "id": "refund"
+    },
+    {
+      "id": "pause"
+    },
+    {
+      "id": "resume"
+    },
+    {
+      "id": "give",
+      "guard": "held[caller] >= 1 && to != caller && to != address(0)"
+    }
+  ],
+  "arcs": [
+    {
+      "source": "seats",
+      "target": "buy"
+    },
+    {
+      "source": "open",
+      "target": "buy",
+      "type": "read"
+    },
+    {
+      "source": "paused",
+      "target": "buy",
+      "type": "inhibitor"
+    },
+    {
+      "source": "buy",
+      "target": "sold"
+    },
+    {
+      "source": "buy",
+      "target": "held",
+      "keys": [
+        "caller"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "seats",
+      "target": "buyPair",
+      "weight": 2
+    },
+    {
+      "source": "open",
+      "target": "buyPair",
+      "type": "read"
+    },
+    {
+      "source": "paused",
+      "target": "buyPair",
+      "type": "inhibitor"
+    },
+    {
+      "source": "buyPair",
+      "target": "sold",
+      "weight": 2
+    },
+    {
+      "source": "buyPair",
+      "target": "held",
+      "keys": [
+        "caller"
+      ],
+      "value": "2"
+    },
+    {
+      "source": "sold",
+      "target": "refund"
+    },
+    {
+      "source": "paused",
+      "target": "refund",
+      "type": "inhibitor"
+    },
+    {
+      "source": "held",
+      "target": "refund",
+      "keys": [
+        "caller"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "refund",
+      "target": "seats"
+    },
+    {
+      "source": "paused",
+      "target": "pause",
+      "type": "inhibitor"
+    },
+    {
+      "source": "pause",
+      "target": "paused"
+    },
+    {
+      "source": "paused",
+      "target": "resume"
+    },
+    {
+      "source": "held",
+      "target": "give",
+      "keys": [
+        "caller"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "give",
+      "target": "held",
+      "keys": [
+        "to"
+      ],
+      "value": "1"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "seats_conserved",
+      "expr": "seats + sold == 4"
+    }
+  ]
+}

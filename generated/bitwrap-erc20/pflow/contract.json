@@ -1,0 +1,14 @@
+{
+  "crate": "pflow-bitwrap-erc20",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_bitwrap_erc20",
+  "model": {
+    "cid": "cid:c631333afdc7c964f7acf1e0851a44ae17776a8f16ab9874b50e2929219baa38",
+    "name": "ERC20",
+    "version": "ERC-020:1.0.0"
+  },
+  "privileged": [
+    "mint"
+  ],
+  "wasm": "pflow_bitwrap_erc20.wasm"
+}

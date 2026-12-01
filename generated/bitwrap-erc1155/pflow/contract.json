@@ -1,0 +1,14 @@
+{
+  "crate": "pflow-bitwrap-erc1155",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_bitwrap_erc1155",
+  "model": {
+    "cid": "cid:0ecccf33ccba5d4659af569e87243870c25f16993f5b11fdaf7187a89aa7e2e6",
+    "name": "ERC1155",
+    "version": "ERC-01155:1.0.0"
+  },
+  "privileged": [
+    "mint"
+  ],
+  "wasm": "pflow_bitwrap_erc1155.wasm"
+}

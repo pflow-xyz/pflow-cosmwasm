@@ -1,0 +1,64 @@
+# pflow-cosmwasm. `make verify` is the whole check: run it before every push.
+#
+#   tools           pinned wasm-opt (binaryen version_133) and cosmwasm-check 3.0.11 into .tools/
+#   fmt             rustfmt --check over the workspace (generator and generated contracts)
+#   check-generated regenerate every example into target/regen/ and diff against generated/
+#   clippy          clippy -D warnings, all targets
+#   test            unit tests, the pflow-tokenmodel Runtime cross-check, and every
+#                   generated contract's cw-multi-test parity tests
+#   wasm            build every contract to wasm32, lower it for the CosmWasm VM, cosmwasm-check
+#   wasm-parity     the same parity walks against those .wasm files, executed in cosmwasm-vm
+#   mutants         four contracts broken on purpose: each one's parity tests must fail
+#
+# The toolchain is pinned in rust-toolchain.toml, dependencies by Cargo.lock (--locked).
+
+EXAMPLES := $(basename $(notdir $(wildcard examples/*.json)))
+CARGO := cargo
+
+.PHONY: verify tools fmt check-generated gen-into-regen clippy test wasm wasm-parity mutants regen clean
+
+verify: tools fmt check-generated clippy test mutants wasm wasm-parity
+	@echo "verify: OK ($(EXAMPLES))"
+
+tools:
+	./scripts/tools.sh
+
+fmt:
+	$(CARGO) fmt --all --check
+
+clippy:
+	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
+
+test:
+	$(CARGO) test --workspace --locked
+
+mutants:
+	./scripts/mutants.sh
+
+wasm:
+	./scripts/build-wasm.sh
+
+wasm-parity: wasm
+	$(CARGO) test --release --locked -p pflow-cosmwasm-wasm-parity -- --ignored --nocapture
+
+# Rewrite generated/ from examples/ (after changing the generator or an example).
+regen: gen-into-regen
+	rm -rf generated
+	cp -r target/regen generated
+
+# The generated crates are committed; this fails if they are stale.
+check-generated: gen-into-regen
+	diff -r generated target/regen
+	@echo "check-generated: generated/ is up to date"
+
+# Built before anything under generated/ moves: the workspace's members
+# include generated/*.
+gen-into-regen:
+	@$(CARGO) build --quiet --locked --bin pflow-cosmwasm
+	@rm -rf target/regen
+	@for e in $(EXAMPLES); do \
+	  target/debug/pflow-cosmwasm generate examples/$$e.json target/regen/$$e || exit 1; \
+	done
+
+clean:
+	rm -rf target/regen target/contracts

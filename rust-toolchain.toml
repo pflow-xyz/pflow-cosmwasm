@@ -1,0 +1,7 @@
+# Pinned so `make verify` gives the same wasm and the same rustfmt output on
+# every host. Bump deliberately, and re-run `make regen verify`.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

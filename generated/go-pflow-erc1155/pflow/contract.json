@@ -1,0 +1,14 @@
+{
+  "crate": "pflow-go-pflow-erc1155",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_go_pflow_erc1155",
+  "model": {
+    "cid": "cid:cacd7f9a641d54fbcd042fde11e8a44f3a4eb8587576d6cfc707f99b842f3795",
+    "name": "ERC1155Token",
+    "version": "ERC-1155:1.0.0"
+  },
+  "privileged": [
+    "mint"
+  ],
+  "wasm": "pflow_go_pflow_erc1155.wasm"
+}

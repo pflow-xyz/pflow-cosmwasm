@@ -1,0 +1,14 @@
+{
+  "crate": "pflow-go-pflow-erc721",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_go_pflow_erc721",
+  "model": {
+    "cid": "cid:9bb57036e24fa6c83a6d57f1c20f2061fce37801a1981d7d5c93d2f1cf519484",
+    "name": "ERC721Token",
+    "version": "ERC-721:1.0.0"
+  },
+  "privileged": [
+    "mint"
+  ],
+  "wasm": "pflow_go_pflow_erc721.wasm"
+}

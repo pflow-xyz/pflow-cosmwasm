@@ -1,0 +1,36 @@
+[package]
+name = "pflow-cosmwasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+license = "MIT"
+description = "CosmWasm contract generator for pflow token models: one ExecuteMsg per transition, a marking query, guards as ContractError checks, and generated cw-multi-test parity tests"
+repository = "https://github.com/pflow-xyz/pflow-cosmwasm"
+homepage = "https://pflow.xyz"
+publish = false
+
+[dependencies]
+# pflow-rs by exact git rev: bump REV in all three lines together.
+pflow-tokenmodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "f00a6f77dfefc1d0177433d708e848f2ebd1f54a" }
+pflow-metamodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "f00a6f77dfefc1d0177433d708e848f2ebd1f54a" }
+pflow-dsl = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "f00a6f77dfefc1d0177433d708e848f2ebd1f54a" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+
+[workspace]
+members = [".", "generated/*", "wasm-parity"]
+resolver = "2"
+
+# The contracts' wasm build (CosmWasm's usual release settings).
+[profile.release]
+opt-level = 3
+debug = false
+rpath = false
+lto = true
+debug-assertions = false
+codegen-units = 1
+panic = "abort"
+incremental = false
+overflow-checks = true

@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-go-pflow-counter",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_go_pflow_counter",
+  "model": {
+    "cid": "cid:24c37773e55504532a35ed5256a42dd0ada10a1731f94a7d5f971099869784c5",
+    "name": "Counter",
+    "version": "1.0.0"
+  },
+  "privileged": [],
+  "wasm": "pflow_go_pflow_counter.wasm"
+}

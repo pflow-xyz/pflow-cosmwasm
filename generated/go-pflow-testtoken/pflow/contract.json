@@ -1,0 +1,14 @@
+{
+  "crate": "pflow-go-pflow-testtoken",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_go_pflow_testtoken",
+  "model": {
+    "cid": "cid:1a12c2dc069d1757902341f7817d530261273719712cc13333de14fbb31ae6eb",
+    "name": "TestToken",
+    "version": "ERC-020:1.0.0"
+  },
+  "privileged": [
+    "mint"
+  ],
+  "wasm": "pflow_go_pflow_testtoken.wasm"
+}

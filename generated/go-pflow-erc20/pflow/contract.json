@@ -1,0 +1,14 @@
+{
+  "crate": "pflow-go-pflow-erc20",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_go_pflow_erc20",
+  "model": {
+    "cid": "cid:6883f7214d8c8d8f6107fbefc508084a16553d6055dae9dd279cce0591940246",
+    "name": "ERC20Token",
+    "version": "ERC-020:1.0.0"
+  },
+  "privileged": [
+    "mint"
+  ],
+  "wasm": "pflow_go_pflow_erc20.wasm"
+}

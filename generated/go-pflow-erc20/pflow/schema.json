@@ -1,0 +1,119 @@
+{
+  "name": "ERC20Token",
+  "version": "ERC-020:1.0.0",
+  "states": [
+    {
+      "id": "totalSupply",
+      "type": "uint256"
+    },
+    {
+      "id": "balances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "allowances",
+      "type": "map[address]map[address]uint256",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "transfer",
+      "guard": "balances[from] >= amount && to != address(0)"
+    },
+    {
+      "id": "approve"
+    },
+    {
+      "id": "transferFrom",
+      "guard": "balances[from] >= amount && allowances[from][caller] >= amount"
+    },
+    {
+      "id": "mint",
+      "guard": "to != address(0)"
+    },
+    {
+      "id": "burn",
+      "guard": "balances[from] >= amount"
+    }
+  ],
+  "arcs": [
+    {
+      "source": "balances",
+      "target": "transfer",
+      "keys": [
+        "from"
+      ]
+    },
+    {
+      "source": "transfer",
+      "target": "balances",
+      "keys": [
+        "to"
+      ]
+    },
+    {
+      "source": "approve",
+      "target": "allowances",
+      "keys": [
+        "owner",
+        "spender"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "transferFrom",
+      "keys": [
+        "from"
+      ]
+    },
+    {
+      "source": "allowances",
+      "target": "transferFrom",
+      "keys": [
+        "from",
+        "caller"
+      ]
+    },
+    {
+      "source": "transferFrom",
+      "target": "balances",
+      "keys": [
+        "to"
+      ]
+    },
+    {
+      "source": "mint",
+      "target": "balances",
+      "keys": [
+        "to"
+      ]
+    },
+    {
+      "source": "mint",
+      "target": "totalSupply"
+    },
+    {
+      "source": "balances",
+      "target": "burn",
+      "keys": [
+        "from"
+      ]
+    },
+    {
+      "source": "totalSupply",
+      "target": "burn"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "conservation",
+      "expr": "sum(balances) == totalSupply"
+    },
+    {
+      "id": "non_negative",
+      "expr": "forall a: balances[a] >= 0"
+    }
+  ]
+}

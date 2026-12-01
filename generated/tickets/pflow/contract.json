@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-tickets",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_tickets",
+  "model": {
+    "cid": "cid:618aa695071ccc876de19e3c773992b9c569a1e63daf75495dc1830abde1311f",
+    "name": "tickets",
+    "version": "v1.0.0"
+  },
+  "privileged": [],
+  "wasm": "pflow_tickets.wasm"
+}

@@ -1,0 +1,7 @@
+# cosmwasm-std declares the host functions (db_read, abort, ...) as plain
+# extern "C" imports and relies on the linker leaving them undefined, for the
+# CosmWasm VM to provide. The pinned toolchain's rust-lld refuses undefined
+# symbols by default, so allow them for the contract target only. Warnings are
+# errors here too: clippy only sees the native build.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined", "-D", "warnings"]
