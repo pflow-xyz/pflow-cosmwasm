@@ -1,0 +1,1 @@
+exports_files(["cosmwasm.json"], visibility = ["//visibility:public"])

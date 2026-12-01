@@ -1,0 +1,28 @@
+# The contracts' platform: rules_rust picks the wasm32-unknown-unknown standard
+# library (MODULE.bazel's extra_target_triples) for targets transitioned here.
+platform(
+    name = "wasm32",
+    constraint_values = [
+        "@platforms//cpu:wasm32",
+        "@platforms//os:none",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# The host platforms the pinned tools come for (//bazel/tools:wasm-opt).
+[
+    config_setting(
+        name = name,
+        constraint_values = [
+            "@platforms//os:" + os,
+            "@platforms//cpu:" + cpu,
+        ],
+        visibility = ["//visibility:public"],
+    )
+    for name, os, cpu in [
+        ("linux_x86_64", "linux", "x86_64"),
+        ("linux_aarch64", "linux", "aarch64"),
+        ("macos_arm64", "macos", "aarch64"),
+        ("macos_x86_64", "macos", "x86_64"),
+    ]
+]

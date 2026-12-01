@@ -15,16 +15,39 @@
 #                   cosmwasm-vm; the vectors' verdicts must be the manifest's
 #   mutants         contracts broken on purpose: their parity tests, or the
 #                   conformance vectors, must fail
+#   verify-bazel    then, when bazelisk or bazel is on PATH, the hermetic Bazel
+#                   graph (docs/bazel.md): bazel test //..., one target per
+#                   standard (codegen, cw-multi-test, conformance, wasm32 through
+#                   wasm-opt, cosmwasm-check and cosmwasm-vm). BAZEL=none skips
+#                   it; with no bazel binary it is skipped with a note.
+#                   STD=ERC20 slices it by tag (std:ERC20).
 #
 # The toolchain is pinned in rust-toolchain.toml, dependencies by Cargo.lock (--locked).
 
 EXAMPLES := $(basename $(notdir $(wildcard examples/*.json)))
 CARGO := cargo
 
-.PHONY: verify tools fmt check-generated gen-into-regen clippy test conformance manifest contract-manifests wasm wasm-parity mutants regen clean
+.PHONY: verify tools fmt check-generated gen-into-regen clippy test conformance manifest contract-manifests wasm wasm-parity mutants regen clean verify-bazel bazel-test
 
-verify: tools fmt check-generated clippy test conformance mutants wasm wasm-parity
+verify: tools fmt check-generated clippy test conformance mutants wasm wasm-parity verify-bazel
 	@echo "verify: OK ($(EXAMPLES))"
+
+BAZEL ?= $(shell command -v bazelisk 2>/dev/null || command -v bazel 2>/dev/null || echo none)
+BAZEL_TARGETS = //... $(if $(STD),--test_tag_filters=std:$(STD))
+
+verify-bazel:
+	@if [ "$(BAZEL)" = none ]; then \
+		echo "no bazelisk/bazel on PATH: skipped bazel test //... (the cargo run above covered the same tests)"; \
+	else \
+		echo "$(BAZEL) test $(BAZEL_TARGETS)"; \
+		"$(BAZEL)" test $(BAZEL_TARGETS); \
+	fi
+
+# CI's bazel job: every target, failing if MODULE.bazel.lock (crate_universe's
+# resolution of Cargo.lock) is stale. Any local bazel run refreshes it.
+bazel-test:
+	@if [ "$(BAZEL)" = none ]; then echo "bazel-test needs bazelisk or bazel on PATH" >&2; exit 1; fi
+	"$(BAZEL)" test --lockfile_mode=error //...
 
 tools:
 	./scripts/tools.sh

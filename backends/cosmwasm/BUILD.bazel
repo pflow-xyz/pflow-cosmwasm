@@ -1,0 +1,51 @@
+# The CosmWasm backend over the canonical standards, one row per standard
+# (cosmwasm.bzl; docs/bazel.md):
+#
+#   //backends/cosmwasm:<Name>_codegen, _codegen_test   the generated crate, and
+#                                                       that it is the committed one
+#   //backends/cosmwasm:<Name>_test                     cw-multi-test parity, the
+#                                                       codegen check, the .wasm
+#                                                       through cosmwasm-check and
+#                                                       cosmwasm-vm
+#   //backends/cosmwasm:<Name>_conformance              its vectors in cw-multi-test
+#   //backends/cosmwasm:<Name>_wasm                     <Name>.wasm, as the chain
+#                                                       runs it
+#
+# :split cuts conformance/testdata/conformance.json into one slice per net,
+# so editing one standard's vectors re-runs only its targets; it fails when
+# the file's nets and bazel/standards.bzl differ.
+
+load("//bazel:standards.bzl", "LEGACY_NETS", "STANDARDS", "net_slug", "standard_id")
+load(":cosmwasm.bzl", "cosmwasm_standard")
+
+package(default_visibility = ["//visibility:public"])
+
+_NETS = [(standard_id(s), s) for s in STANDARDS] + [(n, net_slug(n)) for n in LEGACY_NETS]
+
+genrule(
+    name = "split",
+    srcs = ["//conformance:testdata/conformance.json"],
+    outs = ["vectors/%s.json" % p for _, p in _NETS],
+    cmd = "$(execpath //bazel/tools:conformance_split) $(location //conformance:testdata/conformance.json) " +
+          " ".join(["'%s=$(location vectors/%s.json)'" % (n, p) for n, p in _NETS]),
+    tools = ["//bazel/tools:conformance_split"],
+)
+
+[cosmwasm_standard(s) for s in STANDARDS]
+
+test_suite(
+    name = "conformance",
+    tests = ["%s_conformance" % s for s in STANDARDS],
+)
+
+# Every CosmWasm target for <Name>.
+[
+    test_suite(
+        name = s + "_verify",
+        tests = [
+            ":%s_conformance" % s,
+            ":%s_test" % s,
+        ],
+    )
+    for s in STANDARDS
+]

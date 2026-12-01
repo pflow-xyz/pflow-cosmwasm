@@ -1,9 +1,10 @@
 //! `pflow-cosmwasm generate <schema> <out-dir> [--crate-name NAME] [--no-fmt]`
-//! `pflow-cosmwasm standards <out-root> [--no-fmt]`
+//! `pflow-cosmwasm standards <out-root> [--no-fmt] [--only pflow/<Name>]`
 //!
 //! `generate` writes the CosmWasm contract crate for a pflow-dsl (`.sexpr`)
 //! or pflow-tokenmodel JSON schema; `standards` writes one crate per
-//! canonical standard (`pflow_tokenmodel::standards::all()`) into
+//! canonical standard (`pflow_tokenmodel::standards::all()`), or only the one
+//! `--only` names (Bazel's per-standard `<Name>_codegen`), into
 //! `<out-root>/pflow-<name>/`. Both run rustfmt over the Rust files.
 //! The ontology's realizations manifest (`ontology/cosmwasm.json`) is
 //! written by the conformance test, from the contracts' own verdicts.
@@ -15,7 +16,7 @@ use pflow_cosmwasm::{Error, File, Options};
 
 fn usage() -> ! {
     eprintln!(
-        "usage: pflow-cosmwasm generate <schema.sexpr|schema.json> <out-dir> [--crate-name NAME] [--no-fmt]\n       pflow-cosmwasm standards <out-root> [--no-fmt]"
+        "usage: pflow-cosmwasm generate <schema.sexpr|schema.json> <out-dir> [--crate-name NAME] [--no-fmt]\n       pflow-cosmwasm standards <out-root> [--no-fmt] [--only pflow/<Name>]"
     );
     exit(2)
 }
@@ -72,12 +73,25 @@ fn main() {
             }
             "standards" => {
                 let root = PathBuf::from(args.next().unwrap_or_else(|| usage()));
-                let fmt = match args.next().as_deref() {
-                    None => true,
-                    Some("--no-fmt") => false,
-                    _ => usage(),
-                };
-                for s in pflow_tokenmodel::standards::all() {
+                let mut fmt = true;
+                let mut only: Option<String> = None;
+                while let Some(a) = args.next() {
+                    match a.as_str() {
+                        "--no-fmt" => fmt = false,
+                        "--only" => only = Some(args.next().unwrap_or_else(|| usage())),
+                        _ => usage(),
+                    }
+                }
+                let all = pflow_tokenmodel::standards::all();
+                if let Some(id) = &only {
+                    if !all.iter().any(|s| &s.id == id) {
+                        return Err(Error::Schema(format!("{id}: not a canonical standard")));
+                    }
+                }
+                for s in all
+                    .into_iter()
+                    .filter(|s| only.as_ref().is_none_or(|id| &s.id == id))
+                {
                     let dir = pflow_cosmwasm::standard_dir(&s.id);
                     let files = pflow_cosmwasm::generate(&s.schema, &Options::new(&dir))
                         .map_err(|e| Error::Schema(format!("{}: {e}", s.id)))?;

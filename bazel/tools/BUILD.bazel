@@ -1,0 +1,38 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+# Cuts conformance.json into one slice per net (//backends/cosmwasm:split).
+rust_binary(
+    name = "conformance_split",
+    srcs = ["conformance_split.rs"],
+    deps = ["@crates//:serde_json"],
+)
+
+# cosmwasm-check 3.0.11 from its crates.io source and the Cargo.lock it ships
+# (MODULE.bazel): what `cargo install --locked` builds.
+rust_binary(
+    name = "cosmwasm-check",
+    srcs = ["@cosmwasm_check_src//:src/main.rs"],
+    crate_root = "@cosmwasm_check_src//:src/main.rs",
+    edition = "2021",
+    version = "3.0.11",
+    deps = [
+        "@cosmwasm_check_crates//:anyhow",
+        "@cosmwasm_check_crates//:clap",
+        "@cosmwasm_check_crates//:colored",
+        "@cosmwasm_check_crates//:cosmwasm-std",
+        "@cosmwasm_check_crates//:cosmwasm-vm",
+    ],
+)
+
+# wasm-opt, binaryen version_133, for the host.
+alias(
+    name = "wasm-opt",
+    actual = select({
+        "//bazel/platforms:linux_x86_64": "@binaryen_x86_64_linux//:bin/wasm-opt",
+        "//bazel/platforms:linux_aarch64": "@binaryen_aarch64_linux//:bin/wasm-opt",
+        "//bazel/platforms:macos_arm64": "@binaryen_arm64_macos//:bin/wasm-opt",
+        "//bazel/platforms:macos_x86_64": "@binaryen_x86_64_macos//:bin/wasm-opt",
+    }),
+)

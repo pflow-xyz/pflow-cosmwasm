@@ -1,0 +1,18 @@
+load("//bazel:rust.bzl", "workspace_crate")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["Cargo.toml"])
+
+# The cosmwasm-vm chain (VmChain). Its tests/wasm_parity.rs (#[ignore]d,
+# `make wasm-parity`) needs target/contracts/ from `make wasm`; under Bazel,
+# //backends/cosmwasm:<Name>_wasm_test runs the same walks and vectors on
+# the .wasm Bazel builds, one standard per target.
+workspace_crate(
+    name = "pflow_cosmwasm_wasm_parity",
+    deps = ["//harness:pflow_cosmwasm_harness"],
+    test_deps = [
+        "//:pflow_cosmwasm",
+        "//conformance:pflow_cosmwasm_conformance",
+    ],
+)
