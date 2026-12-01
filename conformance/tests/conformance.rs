@@ -115,7 +115,7 @@ fn every_vector() {
     let digest = format!("{:x}", Sha256::digest(VECTORS.as_bytes()));
     assert_eq!(
         digest, VECTORS_SHA256,
-        "testdata/conformance.json is not v5"
+        "testdata/conformance.json is not the pinned v6"
     );
     let doc = vectors();
     let suite = runner::suite(&doc);
@@ -272,4 +272,54 @@ fn every_vector() {
     let new = with_denominator_table(&new, &denominator_table(&m))
         .expect("README.md has the denominator table markers");
     hold("README.md", &new);
+}
+
+/// Conformance v6: every trace of every routed net, on one deployment each,
+/// the state carried from step to step (`vectors::run_trace`): the
+/// contract's own marking must be the net's after every step, a refused
+/// step is refused as the net says and changes nothing, and every invariant
+/// of the net holds over the contract's marking.
+#[test]
+fn every_trace() {
+    let doc = vectors();
+    let code = contracts();
+    let mut routes: BTreeMap<String, Route> = BTreeMap::new();
+    let (mut traces, mut steps, mut valid, mut refused, mut skipped) = (0, 0, 0, 0, 0);
+    let mut failures = Vec::new();
+    for t in doc["traces"].as_array().expect("traces") {
+        let net = t["net"].as_str().expect("net").to_string();
+        let r = routes
+            .entry(net.clone())
+            .or_insert_with(|| route(&doc, &net))
+            .clone();
+        let (dir, schema) = match r {
+            Route::Standard { dir, schema } | Route::Example { dir, schema } => (dir, schema),
+            Route::Refused(_) => continue,
+            Route::Missing => {
+                failures.push(format!("{net}: no committed contract"));
+                continue;
+            }
+        };
+        let c = *code
+            .get(dir.as_str())
+            .unwrap_or_else(|| panic!("generated/{dir}: not in this test's contract list"));
+        let ir = ir::build(&schema).expect("a committed contract's schema builds");
+        let run = runner::run_trace(&ir, &schema, &doc, t, &|d: &Deploy| MultiTest::new(c(), d));
+        traces += 1;
+        steps += run.steps;
+        valid += run.valid;
+        refused += run.refused;
+        skipped += run.skipped;
+        failures.extend(run.failures);
+    }
+    println!(
+        "{traces} traces, {steps} steps: {valid} valid, {refused} refused as the net says, {skipped} not a call"
+    );
+    assert!(traces > 100, "too few traces: {traces}");
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

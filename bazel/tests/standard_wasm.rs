@@ -116,3 +116,27 @@ fn vectors_in_cosmwasm_vm_as_in_cw_multi_test() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn traces_in_cosmwasm_vm_as_in_cw_multi_test() {
+    let wasm = read(&env("CW_WASM"));
+    let net = env("CW_CONFORMANCE_NET");
+    let doc: Value = serde_json::from_slice(&read(&env("CW_CONFORMANCE_VECTORS"))).expect("JSON");
+    let (_, schema) = standard(&net);
+    let ir = ir::build(&schema).expect("the schema builds");
+    let traces = runner::traces_of(&doc, &net);
+    assert!(!traces.is_empty(), "{net}: no traces");
+    let mut failures = Vec::new();
+    for t in traces {
+        let vm = runner::run_trace(&ir, &schema, &doc, t, &|d: &Deploy| VmChain::new(&wasm, d));
+        let mt = runner::run_trace(&ir, &schema, &doc, t, &|d: &Deploy| MultiTest::new(code(), d));
+        failures.extend(vm.failures.iter().map(|f| format!("cosmwasm-vm: {f}")));
+        if (vm.valid, vm.refused, vm.skipped) != (mt.valid, mt.refused, mt.skipped) {
+            failures.push(format!(
+                "{}: cosmwasm-vm ran {}/{}/{} (valid/refused/skipped), cw-multi-test {}/{}/{}",
+                vm.name, vm.valid, vm.refused, vm.skipped, mt.valid, mt.refused, mt.skipped
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

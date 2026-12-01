@@ -95,7 +95,7 @@ fn events(es: &[StdEvent]) -> Vec<Event> {
 /// The contract in cosmwasm-vm.
 pub struct VmChain {
     vm: Vm,
-    receiver: Option<String>,
+    receivers: Vec<String>,
     genesis: Vec<Event>,
 }
 
@@ -115,11 +115,11 @@ impl VmChain {
                 ..Default::default()
             },
         );
-        let receiver = d.receiver.clone();
-        let known = receiver.clone();
+        let receivers = d.receivers();
+        let known = receivers.clone();
         vm.with_querier(|q| {
             q.update_wasm(move |w| match w {
-                WasmQuery::ContractInfo { contract_addr } if Some(contract_addr) == known.as_ref() => {
+                WasmQuery::ContractInfo { contract_addr } if known.contains(contract_addr) => {
                     let info = json!({"code_id": 2, "creator": contract_addr, "admin": null, "pinned": false, "ibc_port": null, "ibc2_port": null});
                     SystemResult::Ok(ContractResult::Ok(Binary::from(
                         serde_json::to_vec(&info).expect("json"),
@@ -147,7 +147,7 @@ impl VmChain {
             .unwrap_or_else(|e| panic!("instantiate {}: {e}", d.init));
         VmChain {
             vm,
-            receiver,
+            receivers,
             genesis: events(&r.events),
         }
     }
@@ -158,7 +158,7 @@ impl Chain for VmChain {
         ChainInfo {
             chain_id: mock_env().block.chain_id,
             contract: contract_addr(),
-            receiver: self.receiver.clone(),
+            receiver: self.receivers.first().cloned(),
         }
     }
 
@@ -194,7 +194,7 @@ impl Chain for VmChain {
                 restore(&mut self.vm, &snap);
                 return Err(format!("unexpected submessage {:?}", sub.msg));
             };
-            if Some(contract_addr) != self.receiver.as_ref() {
+            if !self.receivers.contains(contract_addr) {
                 restore(&mut self.vm, &snap);
                 return Err(format!(
                     "a submessage to {contract_addr}, which is no contract"

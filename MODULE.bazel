@@ -25,7 +25,7 @@ bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "pflow_rs", version = "0.3.0")
 git_override(
     module_name = "pflow_rs",
-    commit = "ed15370caf3819f3aa0f082d7d686fb03b310945",
+    commit = "0c8015773ce066813b50d6b3ff0d8abf34c5b1d9",
     remote = "https://github.com/pflow-xyz/pflow-rs.git",
 )
 

@@ -24,6 +24,28 @@ pub struct Deploy {
     /// Where a receiver contract (the callback bindings' counterpart)
     /// answers, if anywhere.
     pub receiver: Option<String>,
+    /// More receiver contracts, at these accounts (a conformance trace
+    /// whose steps call receivers at several accounts).
+    pub more_receivers: Vec<String>,
+}
+
+impl Deploy {
+    pub fn new(init: Value, receiver: Option<String>) -> Deploy {
+        Deploy {
+            init,
+            receiver,
+            more_receivers: Vec::new(),
+        }
+    }
+
+    /// Every receiver account, the first one first.
+    pub fn receivers(&self) -> Vec<String> {
+        self.receiver
+            .iter()
+            .chain(&self.more_receivers)
+            .cloned()
+            .collect()
+    }
 }
 
 pub trait Chain {
@@ -118,9 +140,9 @@ pub fn receiver_code() -> Box<dyn Contract<Empty>> {
     ))
 }
 
-/// Instance 0 is the contract, instance 1 the receiver.
+/// Instance 0 is the contract, instance 1 the receiver (then the others).
 struct Addresses {
-    receiver: Option<String>,
+    receivers: Vec<String>,
 }
 
 impl AddressGenerator for Addresses {
@@ -131,11 +153,18 @@ impl AddressGenerator for Addresses {
         _code_id: u64,
         instance_id: u64,
     ) -> StdResult<Addr> {
-        Ok(match (instance_id, &self.receiver) {
-            (0, _) => Addr::unchecked(contract_addr()),
-            (_, Some(r)) => Addr::unchecked(r),
-            _ => Addr::unchecked(MockApi::default().addr_make(&format!("instance-{instance_id}"))),
-        })
+        Ok(
+            match (
+                instance_id,
+                self.receivers.get((instance_id as usize).wrapping_sub(1)),
+            ) {
+                (0, _) => Addr::unchecked(contract_addr()),
+                (_, Some(r)) => Addr::unchecked(r),
+                _ => Addr::unchecked(
+                    MockApi::default().addr_make(&format!("instance-{instance_id}")),
+                ),
+            },
+        )
     }
 }
 
@@ -144,6 +173,8 @@ pub struct MultiTest {
     pub app: App,
     pub addr: Addr,
     pub receiver: Option<Addr>,
+    /// Every receiver contract, the first one first.
+    pub receivers: Vec<Addr>,
     pub genesis: Vec<Event>,
 }
 
@@ -166,7 +197,7 @@ pub fn events_of(events: &[cosmwasm_std::Event]) -> Vec<Event> {
 impl MultiTest {
     pub fn new(code: Box<dyn Contract<Empty>>, d: &Deploy) -> Self {
         let wasm = WasmKeeper::new().with_address_generator(Addresses {
-            receiver: d.receiver.clone(),
+            receivers: d.receivers(),
         });
         let mut app = AppBuilder::default().with_wasm(wasm).build(|_, _, _| {});
         let code_id = app.store_code(code);
@@ -186,18 +217,20 @@ impl MultiTest {
             .unwrap_or_else(|e| panic!("instantiate {}: {e:#}", d.init));
         let genesis = events_of(&r.events);
         let addr = Addr::unchecked(contract_addr());
-        let receiver = d.receiver.as_ref().map(|r| {
+        let mut receivers = Vec::new();
+        for r in d.receivers() {
             let rc = app.store_code(receiver_code());
             let a = app
-                .instantiate_contract(rc, deployer, &Value::Null, &[], "receiver", None)
+                .instantiate_contract(rc, deployer.clone(), &Value::Null, &[], "receiver", None)
                 .expect("receiver");
             assert_eq!(a.as_str(), r);
-            a
-        });
+            receivers.push(a);
+        }
         MultiTest {
             app,
             addr,
-            receiver,
+            receiver: receivers.first().cloned(),
+            receivers,
             genesis,
         }
     }
@@ -221,7 +254,7 @@ impl Chain for MultiTest {
     ) -> Result<Vec<Event>, String> {
         self.app
             .update_block(|b| b.time = Timestamp::from_seconds(time));
-        if let Some(r) = self.receiver.clone() {
+        for r in self.receivers.clone() {
             let v: &[u8] = if receiver_accepts == Some(true) {
                 b"true"
             } else {
