@@ -1645,7 +1645,11 @@ mod tests {
             .collect();
         assert_eq!(
             args,
-            ["spender=caller", "allowance=allowances[from][caller]", "needed=value"]
+            [
+                "spender=caller",
+                "allowance=allowances[from][caller]",
+                "needed=value"
+            ]
         );
         assert!(ir.declares("AccessControlUnauthorizedAccount"));
     }
@@ -1664,7 +1668,10 @@ mod tests {
             }
         );
         assert_eq!(uri.error.as_ref().unwrap().error, "ERC721NonexistentToken");
-        assert!(ir.interfaces.iter().any(|(n, id)| n == "IERC165" && id == "0x01ffc9a7"));
+        assert!(ir
+            .interfaces
+            .iter()
+            .any(|(n, id)| n == "IERC165" && id == "0x01ffc9a7"));
         assert_eq!(ir.genesis_events[0].event, "RoleAdminChanged");
         assert_eq!(
             ir.meta.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),

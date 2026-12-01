@@ -17,7 +17,8 @@ use pflow_tokenmodel::standards::walk::{ADMIN, B, C, ZERO};
 use serde_json::{json, Value};
 
 const ADMIN_ROLE: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
-const SCHEMA: &str = include_str!("../../generated/pflow-accesscontrolenumerable/pflow/schema.json");
+const SCHEMA: &str =
+    include_str!("../../generated/pflow-accesscontrolenumerable/pflow/schema.json");
 
 fn code() -> Box<dyn Contract<Empty>> {
     Box::new(ContractWrapper::new(
@@ -98,7 +99,11 @@ fn enumerable_roles_swap_and_pop() {
     eprintln!("{}", r.summary());
     let fired = |a: &str| r.per_action.get(a).map_or(0, |t| t.fired);
     assert_eq!(
-        (fired("grantRole"), fired("revokeRole"), fired("renounceRole")),
+        (
+            fired("grantRole"),
+            fired("revokeRole"),
+            fired("renounceRole")
+        ),
         (6, 4, 2)
     );
 }

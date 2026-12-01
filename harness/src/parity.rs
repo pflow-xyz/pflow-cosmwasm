@@ -551,7 +551,17 @@ pub fn check_with<C: Chain>(
         .and_then(|v| v.parse().ok())
         .unwrap_or(SEEDS.len() as u64);
     for seed in 1..=n {
-        walk_once(&name, &schema, &ir, make, seed, steps, focus, None, &mut report);
+        walk_once(
+            &name,
+            &schema,
+            &ir,
+            make,
+            seed,
+            steps,
+            focus,
+            None,
+            &mut report,
+        );
     }
     // A focused transition that needs a long build-up (a vesting token in
     // a large composite) gets more seeds, until it fires.
@@ -560,7 +570,17 @@ pub fn check_with<C: Chain>(
             if report.per_action.get(f).is_some_and(|t| t.fired > 0) {
                 break;
             }
-            walk_once(&name, &schema, &ir, make, seed, steps, focus, None, &mut report);
+            walk_once(
+                &name,
+                &schema,
+                &ir,
+                make,
+                seed,
+                steps,
+                focus,
+                None,
+                &mut report,
+            );
         }
     }
     if let Some(f) = focus {
@@ -590,7 +610,17 @@ pub fn replay<C: Chain>(
         name: name.clone(),
         ..Default::default()
     };
-    walk_once(&name, &schema, &ir, make, 0, 0, None, Some(script), &mut report);
+    walk_once(
+        &name,
+        &schema,
+        &ir,
+        make,
+        0,
+        0,
+        None,
+        Some(script),
+        &mut report,
+    );
     report
 }
 
