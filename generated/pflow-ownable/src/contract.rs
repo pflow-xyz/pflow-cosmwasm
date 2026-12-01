@@ -66,23 +66,29 @@ pub fn execute_transfer_ownership(
         });
     }
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
-    let mut guard_error: Option<String> = None;
-    // 0: newOwner != address(0)
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => ContractError::OwnableInvalidOwner {
+                action: "transferOwnership".into(),
+                clause: 1,
+                owner: pflow::arg(Ok(String::new())),
+            },
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: newOwner != address(0)
     match pflow::clause(pflow::ne(Ok(new_owner.clone()), Ok(String::new())))? {
         Ok(true) => {}
-        Ok(false) => {
-            return Err(ContractError::OwnableInvalidOwner {
-                action: "transferOwnership".into(),
-                clause: 0,
-                expr: "newOwner != address(0)".into(),
-            })
-        }
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "transferOwnership".into(),
             detail,

@@ -96,3 +96,21 @@ pub fn agrees(r: &Refusal, kind: &str, at: &str) -> bool {
         (k, want) => k == want && r.at == at,
     }
 }
+
+/// Whether a message holds a negative integer where a `uint256` field is:
+/// pflow's integers are int64, and the walks' client can propose `-3`, but
+/// no CosmWasm client can send it (the `Uint256` field does not parse).
+/// Such a firing is not a call.
+pub fn unsendable(msg: &serde_json::Value, text: &str) -> bool {
+    fn negative(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::String(s) => {
+                s.strip_prefix('-').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+            }
+            serde_json::Value::Array(a) => a.iter().any(negative),
+            serde_json::Value::Object(o) => o.values().any(negative),
+            _ => false,
+        }
+    }
+    negative(msg) && text.contains("u256")
+}

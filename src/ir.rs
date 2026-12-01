@@ -142,6 +142,68 @@ pub struct Param {
     pub ty: Scalar,
 }
 
+/// A custom error the schema declares (`Schema.errors`): its id and its
+/// parameters `(name, Solidity type)` in order.
+#[derive(Debug, Clone)]
+pub struct ErrorIr {
+    pub id: String,
+    pub params: Vec<(String, String)>,
+}
+
+/// The custom error a false guard clause (or a view's `require`) reverts
+/// with (`Action.errors`): the error and its arguments, each an expression
+/// over the input marking and the bindings, with its type.
+#[derive(Debug, Clone)]
+pub struct ClauseErr {
+    pub error: String,
+    /// `(the error parameter's name, the argument, its type)`.
+    pub args: Vec<(String, Node, Scalar)>,
+}
+
+/// An event emission beyond a transition's own (`Action.emits`), or at
+/// deployment (`Schema.genesis_events`): each attribute an expression over
+/// the input marking and the bindings, emitted iff `when` holds.
+#[derive(Debug, Clone)]
+pub struct EmitIr {
+    pub event: String,
+    /// `(attribute, expression, type)` in the declared event's order.
+    pub attrs: Vec<(String, Node, Scalar)>,
+    pub when: Option<Node>,
+}
+
+/// A deployment parameter that is no state's value: metadata only the
+/// declared views return (ERC-20 `name`, `decimals`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetaParam {
+    pub name: String,
+    /// `string` or `uint8`.
+    pub ty: String,
+}
+
+/// What a declared view (`Schema.views`) returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewValue {
+    /// `$name`: a metadata parameter.
+    Meta(String),
+    /// `concat($base, id)`: OpenZeppelin's `tokenURI` rule, the base and
+    /// the decimal id, or `""` when the base is empty.
+    Uri { base: String, id: String },
+}
+
+/// A declared read-only function: a `QueryMsg` variant.
+#[derive(Debug, Clone)]
+pub struct ViewIr {
+    pub name: String,
+    pub params: Vec<Param>,
+    /// The Solidity return type (`string`, `uint8`).
+    pub returns: String,
+    pub value: ViewValue,
+    /// Must hold over the marking and the parameters, else `error`.
+    pub require: Option<Node>,
+    pub require_text: String,
+    pub error: Option<ClauseErr>,
+}
+
 /// An action's access modifier (`Action.access`), checked before the guard.
 #[derive(Debug, Clone)]
 pub enum Access {
@@ -205,10 +267,10 @@ pub enum Source {
     /// `view` ERC-5725 `vestedPayout(tokenId)` at block time over
     /// `schedules[tokenId]`.
     Vested { schedules: String, token: String },
-    /// `signature` ERC-2612: secp256k1 over the EIP-712 digest of
-    /// `Permit(owner, spender, value, nonces[owner], deadline)`, signed by
-    /// the key whose address is `owner`. The message carries `pubkey` and
-    /// `signature`.
+    /// `signature` ERC-2612: the address whose secp256k1 key signed the
+    /// EIP-712 digest of `Permit(owner, spender, value, nonces[owner],
+    /// deadline)`, or `address(0)` (Solidity's `ecrecover`). The message
+    /// carries `pubkey` and `signature`; the binding is an address.
     Permit {
         owner: String,
         spender: String,
@@ -252,9 +314,11 @@ pub struct ActionIr {
     /// (`hasRole`, `getRoleAdmin`, role names); their text as written.
     pub clauses: Vec<Node>,
     pub clause_texts: Vec<String>,
-    /// Per clause, the OpenZeppelin custom error (`Schema.errors`) a false
-    /// clause reverts with, when the schema declares one for it.
-    pub clause_errors: Vec<Option<String>>,
+    /// Per clause, the custom error a false clause reverts with
+    /// (`Action.errors`), when the standard mandates one.
+    pub clause_errors: Vec<Option<ClauseErr>>,
+    /// Events after the transition's own (`Action.emits`).
+    pub emits: Vec<EmitIr>,
     pub params: Vec<Param>,
     /// Inputs first, then outputs, each in schema order: the order the
     /// contract applies them.
@@ -298,9 +362,28 @@ pub struct Ir {
     pub types: Vec<StructIr>,
     /// Deployment parameters: `InstantiateMsg`'s fields.
     pub genesis: Vec<Param>,
-    /// The OpenZeppelin custom errors the schema declares (`Schema.errors`),
-    /// in schema order.
-    pub errors: Vec<String>,
+    /// Deployment parameters only views read (`string`, `uint8`).
+    pub meta: Vec<MetaParam>,
+    /// The custom errors the schema declares (`Schema.errors`), in schema
+    /// order.
+    pub errors: Vec<ErrorIr>,
+    /// Declared views (`Schema.views`).
+    pub views: Vec<ViewIr>,
+    /// ERC-165 interfaces `(name, id)` (`Schema.interfaces`).
+    pub interfaces: Vec<(String, String)>,
+    /// Events the deployment emits (`Schema.genesis_events`).
+    pub genesis_events: Vec<EmitIr>,
+}
+
+impl Ir {
+    pub fn error(&self, id: &str) -> Option<&ErrorIr> {
+        self.errors.iter().find(|e| e.id == id)
+    }
+
+    /// Whether the schema declares the custom error `id`.
+    pub fn declares(&self, id: &str) -> bool {
+        self.error(id).is_some()
+    }
 }
 
 impl Ir {
@@ -801,6 +884,12 @@ fn binding_source(
             if !states.contains_key("nonces") {
                 return Err("permit needs a nonces state".into());
             }
+            if b.typ != "address" {
+                return Err(format!(
+                    "the permit binding is the recovered signer, an address, not a {}",
+                    b.typ
+                ));
+            }
             Ok(Source::Permit {
                 owner: "owner".into(),
                 spender: "spender".into(),
@@ -875,13 +964,36 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
         states.iter().map(|s| (s.id.clone(), s.clone())).collect();
 
     let mut genesis = Vec::new();
+    let mut meta = Vec::new();
     for g in &schema.genesis {
+        if matches!(g.typ.as_str(), "string" | "uint8") {
+            meta.push(MetaParam {
+                name: g.name.clone(),
+                ty: g.typ.clone(),
+            });
+            continue;
+        }
         let ty = parse_scalar(&g.typ, schema)
             .map_err(|e| Error::Type(format!("genesis {}: {e}", g.name)))?;
         genesis.push(Param {
             name: g.name.clone(),
             ty,
         });
+    }
+    // A metadata parameter is only a view's: a state's initial value names
+    // the typed ones.
+    for s in &schema.states {
+        if let Some(init) = &s.initial {
+            let text = init.to_string();
+            for m in &meta {
+                if text.contains(&format!("\"${}\"", m.name)) {
+                    return Err(Error::Unsupported(format!(
+                        "state {}: initial value names the {} genesis parameter {}",
+                        s.id, m.ty, m.name
+                    )));
+                }
+            }
+        }
     }
 
     let mut actions = Vec::new();
@@ -1104,6 +1216,23 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
             }
         };
 
+        // The clauses' custom errors and the extra emissions: expressions
+        // over the input marking and the bindings, typed now so that they
+        // bind no parameter the guard and the arcs do not.
+        let mut clause_errors: Vec<Option<ClauseErr>> = vec![None; clauses.len()];
+        for ce in &a.errors {
+            let i = ce
+                .clause
+                .checked_sub(1)
+                .filter(|i| *i < clauses.len())
+                .ok_or_else(|| t.err(format!("error {}: no clause {}", ce.error, ce.clause)))?;
+            clause_errors[i] = Some(clause_err(&mut t, schema, ce)?);
+        }
+        let mut emits = Vec::new();
+        for e in &a.emits {
+            emits.push(emit_ir(&mut t, schema, e)?);
+        }
+
         let params = t.params.clone();
         let mut bindings = Vec::new();
         for b in &a.bindings {
@@ -1210,12 +1339,6 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
             }
         };
         inputs.extend(outputs);
-        let errors: Vec<String> = schema.errors.iter().map(|e| e.id.clone()).collect();
-        let clause_errors = clauses
-            .iter()
-            .zip(&clause_texts)
-            .map(|(c, w)| clause_error(&errors, &a.id, c, w, &bindings))
-            .collect();
         actions.push(ActionIr {
             id: a.id.clone(),
             event,
@@ -1224,10 +1347,126 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
             clauses,
             clause_texts,
             clause_errors,
+            emits,
             params,
             effects: inputs,
             access,
             bindings,
+        });
+    }
+
+    let errors = schema
+        .errors
+        .iter()
+        .map(|e| ErrorIr {
+            id: e.id.clone(),
+            params: e
+                .parameters
+                .iter()
+                .map(|p| (p.name.clone(), p.typ.clone()))
+                .collect(),
+        })
+        .collect();
+
+    // Deployment events: no transition, so no parameters.
+    let mut genesis_events = Vec::new();
+    {
+        let mut t = Typer {
+            states: &by_id,
+            types: &types,
+            params: BTreeMap::new(),
+            computed: BTreeMap::new(),
+            action: "genesis".into(),
+        };
+        for e in &schema.genesis_events {
+            genesis_events.push(emit_ir(&mut t, schema, e)?);
+        }
+        if !t.params.is_empty() {
+            return Err(Error::Type(format!(
+                "genesis events read {:?}, which no deployment binds",
+                t.params.keys().collect::<Vec<_>>()
+            )));
+        }
+    }
+
+    let mut views = Vec::new();
+    for v in &schema.views {
+        let mut t = Typer {
+            states: &by_id,
+            types: &types,
+            params: BTreeMap::new(),
+            computed: BTreeMap::new(),
+            action: format!("view {}", v.name),
+        };
+        let mut params = Vec::new();
+        for p in &v.params {
+            let ty = parse_scalar(&p.typ, schema).map_err(|e| t.err(format!("{}: {e}", p.name)))?;
+            t.bind(&p.name, ty)?;
+            params.push(Param {
+                name: p.name.clone(),
+                ty,
+            });
+        }
+        let meta_of = |x: &str| -> Result<String, Error> {
+            let n = x.trim().strip_prefix('$').unwrap_or("");
+            if meta.iter().any(|m| m.name == n) {
+                Ok(n.to_string())
+            } else {
+                Err(Error::Unsupported(format!(
+                    "view {}: {x:?} is not a string or uint8 genesis parameter",
+                    v.name
+                )))
+            }
+        };
+        let value = match v
+            .value
+            .trim()
+            .strip_prefix("concat(")
+            .and_then(|r| r.strip_suffix(')'))
+        {
+            Some(args) => {
+                let (base, id) = args.split_once(',').ok_or_else(|| {
+                    Error::Unsupported(format!("view {}: concat takes two arguments", v.name))
+                })?;
+                let id = id.trim().to_string();
+                if !params.iter().any(|p| p.name == id && p.ty == Scalar::Uint) {
+                    return Err(Error::Unsupported(format!(
+                        "view {}: concat's second argument {id} is not a uint256 parameter",
+                        v.name
+                    )));
+                }
+                ViewValue::Uri {
+                    base: meta_of(base)?,
+                    id,
+                }
+            }
+            None => ViewValue::Meta(meta_of(&v.value)?),
+        };
+        let require = if v.require.trim().is_empty() {
+            None
+        } else {
+            let d = acl::desugar(&guard::parse(&v.require)?, schema)
+                .map_err(|e| t.err(e.to_string()))?;
+            if t.ty(&d, Some(Scalar::Bool))? != Scalar::Bool {
+                return Err(t.err("require is not a bool"));
+            }
+            Some(d)
+        };
+        let error = match &v.error {
+            Some(ce) => Some(clause_err(&mut t, schema, ce)?),
+            None => None,
+        };
+        if t.params.len() != params.len() {
+            return Err(t.err("reads a name that is not a parameter"));
+        }
+        views.push(ViewIr {
+            name: v.name.clone(),
+            params,
+            returns: v.returns.clone(),
+            value,
+            require,
+            require_text: v.require.clone(),
+            error,
         });
     }
 
@@ -1239,114 +1478,86 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
         actions,
         types,
         genesis,
-        errors: schema.errors.iter().map(|e| e.id.clone()).collect(),
+        meta,
+        errors,
+        views,
+        interfaces: schema
+            .interfaces
+            .iter()
+            .map(|i| (i.name.clone(), i.id.to_ascii_lowercase()))
+            .collect(),
+        genesis_events,
     })
 }
 
-/// The OpenZeppelin error a false guard clause reverts with: the declared
-/// error OZ's own code raises for the same check, when the schema declares
-/// it. A clause with no counterpart reverts with `GuardFailed`.
-///
-/// The family (`ERC20`, `ERC721`, `ERC1155`) picks among same-named errors
-/// in a composite: an action prefixed `token` is the ERC-1155 part, `vest`
-/// the ERC-721 (ERC-5725) part, and anything else uses the first family the
-/// schema declares the error for.
-pub fn clause_error(
-    errors: &[String],
-    action: &str,
-    clause: &Node,
-    written: &str,
-    bindings: &[BindingIr],
-) -> Option<String> {
-    let has = |e: &str| errors.iter().any(|x| x == e);
-    let family = |suffix: &str| -> Option<String> {
-        let prefer = if action.starts_with("token") {
-            Some("ERC1155")
-        } else if action.starts_with("vest") {
-            Some("ERC721")
-        } else if action.starts_with("vault") {
-            Some("ERC20")
-        } else {
-            None
+/// A clause's custom error (`Action.errors`), its arguments typed.
+fn clause_err(
+    t: &mut Typer,
+    schema: &Schema,
+    ce: &pflow_tokenmodel::schema::ClauseError,
+) -> Result<ClauseErr, Error> {
+    let decl = schema
+        .errors
+        .iter()
+        .find(|e| e.id == ce.error)
+        .ok_or_else(|| t.err(format!("error {} is not declared", ce.error)))?;
+    if decl.parameters.len() != ce.args.len() {
+        return Err(t.err(format!(
+            "error {} takes {} arguments, given {}",
+            ce.error,
+            decl.parameters.len(),
+            ce.args.len()
+        )));
+    }
+    let mut args = Vec::new();
+    for (p, x) in decl.parameters.iter().zip(&ce.args) {
+        let d = acl::desugar(&guard::parse(x)?, schema)
+            .map_err(|e| t.err(format!("error {}: {e}", ce.error)))?;
+        let want = parse_scalar(&p.typ, schema).ok();
+        let ty = t.ty(&d, want)?;
+        args.push((p.name.clone(), d, ty));
+    }
+    Ok(ClauseErr {
+        error: ce.error.clone(),
+        args,
+    })
+}
+
+/// An emission (`Action.emits`, `Schema.genesis_events`), its attributes
+/// in the declared event's parameter order.
+fn emit_ir(t: &mut Typer, schema: &Schema, e: &pflow_tokenmodel::schema::Emit) -> Result<EmitIr, Error> {
+    let ev = schema
+        .event_by_id(&e.event)
+        .ok_or_else(|| t.err(format!("emits undeclared event {}", e.event)))?;
+    let mut attrs = Vec::new();
+    for p in &ev.parameters {
+        let Some(x) = e.bindings.get(&p.name) else {
+            return Err(t.err(format!("event {}: no binding for {}", e.event, p.name)));
         };
-        if let Some(f) = prefer {
-            let e = format!("{f}{suffix}");
-            if has(&e) {
-                return Some(e);
-            }
+        let d = acl::desugar(&guard::parse(x)?, schema)
+            .map_err(|er| t.err(format!("event {}: {er}", e.event)))?;
+        let want = parse_scalar(&p.typ, schema).ok();
+        let ty = t.ty(&d, want)?;
+        attrs.push((p.name.clone(), d, ty));
+    }
+    for k in e.bindings.keys() {
+        if !ev.parameters.iter().any(|p| &p.name == k) {
+            return Err(t.err(format!("event {}: no parameter {k}", e.event)));
         }
-        errors.iter().find(|e| e.ends_with(suffix)).cloned()
+    }
+    let when = if e.when.trim().is_empty() {
+        None
+    } else {
+        let d = acl::desugar(&guard::parse(&e.when)?, schema)
+            .map_err(|er| t.err(format!("event {}: {er}", e.event)))?;
+        if t.ty(&d, Some(Scalar::Bool))? != Scalar::Bool {
+            return Err(t.err(format!("event {}: when is not a bool", e.event)));
+        }
+        Some(d)
     };
-    let t = written;
-    let nonzero = |v: &str| t == format!("{v} != address(0)");
-    if nonzero("newOwner") && has("OwnableInvalidOwner") {
-        return Some("OwnableInvalidOwner".into());
-    }
-    if t == "callerConfirmation == caller" && has("AccessControlBadConfirmation") {
-        return Some("AccessControlBadConfirmation".into());
-    }
-    if nonzero("to") || nonzero("receiver") || nonzero("beneficiary") {
-        return family("InvalidReceiver");
-    }
-    if nonzero("from") || nonzero("account") {
-        return family("InvalidSender");
-    }
-    if nonzero("spender") {
-        return family("InvalidSpender");
-    }
-    if nonzero("operator") {
-        return family("InvalidOperator");
-    }
-    if t == "len(ids) == len(values)" {
-        return family("InvalidArrayLength");
-    }
-    if t.starts_with("owners[") && t.ends_with("] != address(0)")
-        || t.starts_with("vestOwners[") && t.ends_with("] != address(0)")
-    {
-        return family("NonexistentToken");
-    }
-    if (t.starts_with("owners[") || t.starts_with("vestOwners[")) && t.ends_with("] == from") {
-        return family("IncorrectOwner");
-    }
-    let approval = |who: &str| t.starts_with(&format!("{who} == caller ||")) || t.starts_with(&format!("caller == {who} ||"));
-    if approval("from") && t.contains("Approvals[tokenId] == caller") {
-        return family("InsufficientApproval");
-    }
-    if approval("owners[tokenId]") || approval("vestOwners[tokenId]") {
-        return family("InvalidApprover");
-    }
-    if approval("from") || approval("account") {
-        return family("MissingApprovalForAll");
-    }
-    if t.contains("allowances[from][caller] >= value") || t.contains("Allowances[from][caller] >= value") {
-        return family("InsufficientAllowance");
-    }
-    if t.contains("alances[") && t.ends_with(">= value") {
-        return family("InsufficientBalance");
-    }
-    if t == "assets <= maxWithdraw" {
-        return family("ExceededMaxWithdraw");
-    }
-    if t == "shares <= maxRedeem" {
-        return family("ExceededMaxRedeem");
-    }
-    if t == "now <= deadline" {
-        return family("ExpiredSignature");
-    }
-    if t == "signatureValid" {
-        return family("InvalidSigner");
-    }
-    if let Node::Identifier(n) = clause {
-        let _ = &t;
-        if let Some(b) = bindings.iter().find(|b| &b.name == n) {
-            if let Source::Callback { hook, .. } = &b.source {
-                return match hook.name.as_str() {
-                    "onTransferReceived" => family("TransferFailed").filter(|e| e.starts_with("ERC1363")),
-                    "onApprovalReceived" => family("ApproveFailed"),
-                    _ => family("InvalidReceiver"),
-                };
-            }
-        }
-    }
-    None
+    Ok(EmitIr {
+        event: e.event.clone(),
+        attrs,
+        when,
+    })
 }

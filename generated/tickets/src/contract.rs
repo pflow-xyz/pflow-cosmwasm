@@ -296,34 +296,44 @@ pub fn execute_give(
     // The message is well formed.
     let to = pflow::valid_addr(deps.api, "to", to)?;
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    let mut guard_error: Option<String> = None;
-    // 0: held[caller] >= 1
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("give", 1, "held[caller] >= 1"),
+            2 => guard_failed("give", 2, "to != caller"),
+            3 => guard_failed("give", 3, "to != address(0)"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: held[caller] >= 1
     match pflow::clause(pflow::ge(read_held(st, Ok(caller.clone())), Ok(1i64)))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("give", 0, "held[caller] >= 1")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    // 1: to != caller
+    // 2: to != caller
     match pflow::clause(pflow::ne(Ok(to.clone()), Ok(caller.clone())))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("give", 1, "to != caller")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((2, e));
         }
     }
-    // 2: to != address(0)
+    // 3: to != address(0)
     match pflow::clause(pflow::ne(Ok(to.clone()), Ok(String::new())))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("give", 2, "to != address(0)")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(3, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((3, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "give".into(),
             detail,

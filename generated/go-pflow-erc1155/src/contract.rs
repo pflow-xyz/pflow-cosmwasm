@@ -97,44 +97,45 @@ pub fn execute_safe_transfer_from(
     pflow::check_int("tokenId", token_id)?;
     pflow::check_int("amount", amount)?;
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    let mut guard_error: Option<String> = None;
-    // 0: balances[tokenId][from] >= amount
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("safeTransferFrom", 1, "balances[tokenId][from] >= amount"),
+            2 => guard_failed(
+                "safeTransferFrom",
+                2,
+                "caller == from || operators[from][caller]",
+            ),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: balances[tokenId][from] >= amount
     match pflow::clause(pflow::ge(
         read_balances(st, pflow::int_of(token_id), Ok(from.clone())),
         pflow::int_of(amount),
     ))? {
         Ok(true) => {}
-        Ok(false) => {
-            return Err(guard_failed(
-                "safeTransferFrom",
-                0,
-                "balances[tokenId][from] >= amount",
-            ))
-        }
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    // 1: caller == from || operators[from][caller]
+    // 2: caller == from || operators[from][caller]
     match pflow::clause(pflow::or(
         pflow::eq(Ok(caller.clone()), Ok(from.clone())),
         || read_operators(st, Ok(from.clone()), Ok(caller.clone())),
     ))? {
         Ok(true) => {}
-        Ok(false) => {
-            return Err(guard_failed(
-                "safeTransferFrom",
-                1,
-                "caller == from || operators[from][caller]",
-            ))
-        }
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((2, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "safeTransferFrom".into(),
             detail,
@@ -191,27 +192,33 @@ pub fn execute_safe_batch_transfer_from(
     pflow::check_int("tokenId", token_id)?;
     pflow::check_int("amount", amount)?;
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    let mut guard_error: Option<String> = None;
-    // 0: caller == from || operators[from][caller]
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed(
+                "safeBatchTransferFrom",
+                1,
+                "caller == from || operators[from][caller]",
+            ),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: caller == from || operators[from][caller]
     match pflow::clause(pflow::or(
         pflow::eq(Ok(caller.clone()), Ok(from.clone())),
         || read_operators(st, Ok(from.clone()), Ok(caller.clone())),
     ))? {
         Ok(true) => {}
-        Ok(false) => {
-            return Err(guard_failed(
-                "safeBatchTransferFrom",
-                0,
-                "caller == from || operators[from][caller]",
-            ))
-        }
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "safeBatchTransferFrom".into(),
             detail,
@@ -345,38 +352,41 @@ pub fn execute_burn(
     pflow::check_int("tokenId", token_id)?;
     pflow::check_int("amount", amount)?;
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    let mut guard_error: Option<String> = None;
-    // 0: balances[tokenId][from] >= amount
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("burn", 1, "balances[tokenId][from] >= amount"),
+            2 => guard_failed("burn", 2, "caller == from || operators[from][caller]"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: balances[tokenId][from] >= amount
     match pflow::clause(pflow::ge(
         read_balances(st, pflow::int_of(token_id), Ok(from.clone())),
         pflow::int_of(amount),
     ))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("burn", 0, "balances[tokenId][from] >= amount")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    // 1: caller == from || operators[from][caller]
+    // 2: caller == from || operators[from][caller]
     match pflow::clause(pflow::or(
         pflow::eq(Ok(caller.clone()), Ok(from.clone())),
         || read_operators(st, Ok(from.clone()), Ok(caller.clone())),
     ))? {
         Ok(true) => {}
-        Ok(false) => {
-            return Err(guard_failed(
-                "burn",
-                1,
-                "caller == from || operators[from][caller]",
-            ))
-        }
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((2, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "burn".into(),
             detail,

@@ -37,23 +37,17 @@ pub enum ContractError {
     #[error("[pflow:unauthorized at={action}] OwnableUnauthorizedAccount({account})")]
     OwnableUnauthorizedAccount { action: String, account: String },
 
-    /// OpenZeppelin `AccessControl`: the sender lacks the role.
-    #[error("[pflow:unauthorized at={action}] AccessControlUnauthorizedAccount({account}, {needed_role})")]
-    AccessControlUnauthorizedAccount {
-        action: String,
-        account: String,
-        needed_role: String,
-    },
-
-    /// OpenZeppelin `OwnableInvalidOwner`: raised by `transferOwnership: newOwner != address(0)`.
-    #[error("[pflow:guard_false at={action} clause={clause}] OwnableInvalidOwner: {expr}")]
+    /// `OwnableInvalidOwner(address owner)`: raised by `transferOwnership: newOwner != address(0)`.
+    #[error("[pflow:guard_false at={action} clause={clause}] OwnableInvalidOwner({owner})")]
     OwnableInvalidOwner {
         action: String,
         clause: u32,
-        expr: String,
+        /// `address owner`.
+        owner: String,
     },
 
-    /// Guard clause `clause` (0-based, in `&&` order) is false.
+    /// Guard clause `clause` (1-based, in `&&` order) is false, and the
+    /// standard names no error for it.
     #[error("[pflow:guard_false at={action} clause={clause}] {expr}")]
     GuardFailed {
         action: String,

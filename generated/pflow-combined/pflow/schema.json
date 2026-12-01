@@ -123,8 +123,8 @@
       "guard": "!hasRole(role, account)",
       "event_id": "RoleGranted",
       "event_bindings": {
-        "role": "role",
         "account": "account",
+        "role": "role",
         "sender": "caller"
       },
       "access": "onlyRole(getRoleAdmin(role))"
@@ -135,8 +135,8 @@
       "event_id": "RoleRevoked",
       "event_bindings": {
         "account": "account",
-        "sender": "caller",
-        "role": "role"
+        "role": "role",
+        "sender": "caller"
       },
       "access": "onlyRole(getRoleAdmin(role))"
     },
@@ -148,7 +148,13 @@
         "account": "callerConfirmation",
         "role": "role",
         "sender": "caller"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "AccessControlBadConfirmation"
+        }
+      ]
     },
     {
       "id": "transfer",
@@ -158,7 +164,25 @@
         "from": "caller",
         "to": "to",
         "value": "value"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "caller",
+            "balances[caller]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "approve",
@@ -168,17 +192,60 @@
         "owner": "caller",
         "spender": "spender",
         "value": "value"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidSpender",
+          "args": [
+            "spender"
+          ]
+        }
+      ]
     },
     {
       "id": "transferFrom",
-      "guard": "from != address(0) && to != address(0) && allowances[from][caller] >= value && balances[from] >= value",
+      "guard": "allowances[from][caller] >= value && from != address(0) && to != address(0) && balances[from] >= value",
       "event_id": "Transfer",
       "event_bindings": {
         "from": "from",
-        "value": "value",
-        "to": "to"
-      }
+        "to": "to",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "allowances[from][caller]",
+            "value"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InvalidApprover",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "from",
+            "balances[from]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "mint",
@@ -189,27 +256,47 @@
         "to": "to",
         "value": "amount"
       },
-      "access": "onlyRole(MINTER_ROLE)"
+      "access": "onlyRole(MINTER_ROLE)",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
+      ]
     },
     {
       "id": "burn",
       "guard": "balances[caller] >= value",
       "event_id": "Transfer",
       "event_bindings": {
-        "value": "value",
+        "from": "caller",
         "to": "address(0)",
-        "from": "caller"
-      }
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "caller",
+            "balances[caller]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "tokenSafeTransferFrom",
-      "guard": "from != address(0) && to != address(0) && (caller == from || tokenOperatorApprovals[from][caller]) && tokenBalances[id][from] >= value && receiverAccepted",
+      "guard": "(caller == from || tokenOperatorApprovals[from][caller]) && to != address(0) && from != address(0) && tokenBalances[id][from] >= value && receiverAccepted",
       "event_id": "TokenTransferSingle",
       "event_bindings": {
-        "id": "id",
-        "to": "to",
-        "operator": "caller",
         "from": "from",
+        "id": "id",
+        "operator": "caller",
+        "to": "to",
         "value": "value"
       },
       "bindings": [
@@ -219,18 +306,59 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155MissingApprovalForAll",
+          "args": [
+            "caller",
+            "from"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InvalidSender",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC1155InsufficientBalance",
+          "args": [
+            "from",
+            "tokenBalances[id][from]",
+            "value",
+            "id"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
       "id": "tokenSafeBatchTransferFrom",
-      "guard": "from != address(0) && to != address(0) && (caller == from || tokenOperatorApprovals[from][caller]) && len(ids) == len(values) && receiverAccepted",
+      "guard": "(caller == from || tokenOperatorApprovals[from][caller]) && to != address(0) && from != address(0) && len(ids) == len(values) && receiverAccepted",
       "event_id": "TokenTransferBatch",
       "event_bindings": {
+        "from": "from",
         "ids": "ids",
-        "values": "values",
         "operator": "caller",
         "to": "to",
-        "from": "from"
+        "values": "values"
       },
       "bindings": [
         {
@@ -238,6 +366,45 @@
           "type": "bool",
           "source": "callback",
           "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155MissingApprovalForAll",
+          "args": [
+            "caller",
+            "from"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InvalidSender",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC1155InvalidArrayLength",
+          "args": [
+            "len(ids)",
+            "len(values)"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
         }
       ]
     },
@@ -247,9 +414,18 @@
       "event_id": "TokenApprovalForAll",
       "event_bindings": {
         "account": "caller",
-        "operator": "operator",
-        "approved": "approved"
-      }
+        "approved": "approved",
+        "operator": "operator"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155InvalidOperator",
+          "args": [
+            "operator"
+          ]
+        }
+      ]
     },
     {
       "id": "tokenMint",
@@ -270,6 +446,22 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
@@ -277,11 +469,11 @@
       "guard": "to != address(0) && len(ids) == len(values) && receiverAccepted",
       "event_id": "TokenTransferBatch",
       "event_bindings": {
-        "values": "values",
-        "operator": "caller",
         "from": "address(0)",
+        "ids": "ids",
+        "operator": "caller",
         "to": "to",
-        "ids": "ids"
+        "values": "values"
       },
       "access": "onlyRole(MINTER_ROLE)",
       "bindings": [
@@ -291,31 +483,107 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidArrayLength",
+          "args": [
+            "len(ids)",
+            "len(values)"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
       "id": "tokenBurn",
-      "guard": "account != address(0) && (caller == account || tokenOperatorApprovals[account][caller]) && tokenBalances[id][account] >= value",
+      "guard": "(caller == account || tokenOperatorApprovals[account][caller]) && account != address(0) && tokenBalances[id][account] >= value",
       "event_id": "TokenTransferSingle",
       "event_bindings": {
         "from": "account",
         "id": "id",
-        "value": "value",
         "operator": "caller",
-        "to": "address(0)"
-      }
+        "to": "address(0)",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155MissingApprovalForAll",
+          "args": [
+            "caller",
+            "account"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidSender",
+          "args": [
+            "account"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InsufficientBalance",
+          "args": [
+            "account",
+            "tokenBalances[id][account]",
+            "value",
+            "id"
+          ]
+        }
+      ]
     },
     {
       "id": "tokenBurnBatch",
-      "guard": "account != address(0) && (caller == account || tokenOperatorApprovals[account][caller]) && len(ids) == len(values)",
+      "guard": "(caller == account || tokenOperatorApprovals[account][caller]) && account != address(0) && len(ids) == len(values)",
       "event_id": "TokenTransferBatch",
       "event_bindings": {
         "from": "account",
         "ids": "ids",
-        "values": "values",
         "operator": "caller",
-        "to": "address(0)"
-      }
+        "to": "address(0)",
+        "values": "values"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155MissingApprovalForAll",
+          "args": [
+            "caller",
+            "account"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidSender",
+          "args": [
+            "account"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InvalidArrayLength",
+          "args": [
+            "len(ids)",
+            "len(values)"
+          ]
+        }
+      ]
     },
     {
       "id": "vaultTransfer",
@@ -325,27 +593,88 @@
         "from": "caller",
         "to": "to",
         "value": "value"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "caller",
+            "vaultBalances[caller]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "vaultApprove",
       "guard": "spender != address(0) && current == vaultAllowances[caller][spender]",
       "event_id": "VaultApproval",
       "event_bindings": {
+        "owner": "caller",
         "spender": "spender",
-        "value": "value",
-        "owner": "caller"
-      }
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidSpender",
+          "args": [
+            "spender"
+          ]
+        }
+      ]
     },
     {
       "id": "vaultTransferFrom",
-      "guard": "from != address(0) && to != address(0) && vaultAllowances[from][caller] >= value && vaultBalances[from] >= value",
+      "guard": "vaultAllowances[from][caller] >= value && from != address(0) && to != address(0) && vaultBalances[from] >= value",
       "event_id": "VaultTransfer",
       "event_bindings": {
         "from": "from",
-        "value": "value",
-        "to": "to"
-      }
+        "to": "to",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "vaultAllowances[from][caller]",
+            "value"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InvalidApprover",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "from",
+            "vaultBalances[from]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "vaultDeposit",
@@ -356,7 +685,16 @@
         "owner": "receiver",
         "sender": "caller",
         "shares": "shares"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "receiver"
+          ]
+        }
+      ]
     },
     {
       "id": "vaultMint",
@@ -365,20 +703,29 @@
       "event_bindings": {
         "assets": "assets",
         "owner": "receiver",
-        "shares": "shares",
-        "sender": "caller"
-      }
+        "sender": "caller",
+        "shares": "shares"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "receiver"
+          ]
+        }
+      ]
     },
     {
       "id": "vaultWithdraw",
-      "guard": "receiver != address(0) && assets <= maxWithdraw && shares == (assets * (vaultTotalSupply + 1) + vaultTotalAssets) / (vaultTotalAssets + 1) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares))",
+      "guard": "assets <= maxWithdraw && shares == (assets * (vaultTotalSupply + 1) + vaultTotalAssets) / (vaultTotalAssets + 1) && (caller == shareOwner || vaultAllowances[shareOwner][caller] >= shares) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares)) && receiver != address(0)",
       "event_id": "VaultWithdraw",
       "event_bindings": {
-        "receiver": "receiver",
-        "shares": "shares",
-        "sender": "caller",
         "assets": "assets",
-        "owner": "shareOwner"
+        "owner": "shareOwner",
+        "receiver": "receiver",
+        "sender": "caller",
+        "shares": "shares"
       },
       "bindings": [
         {
@@ -387,17 +734,44 @@
           "source": "view",
           "call": "maxWithdraw(shareOwner)"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC4626ExceededMaxWithdraw",
+          "args": [
+            "shareOwner",
+            "assets",
+            "maxWithdraw"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "vaultAllowances[shareOwner][caller]",
+            "shares"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "receiver"
+          ]
+        }
       ]
     },
     {
       "id": "vaultRedeem",
-      "guard": "receiver != address(0) && shares <= maxRedeem && assets == shares * (vaultTotalAssets + 1) / (vaultTotalSupply + 1) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares))",
+      "guard": "shares <= maxRedeem && assets == shares * (vaultTotalAssets + 1) / (vaultTotalSupply + 1) && (caller == shareOwner || vaultAllowances[shareOwner][caller] >= shares) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares)) && receiver != address(0)",
       "event_id": "VaultWithdraw",
       "event_bindings": {
-        "sender": "caller",
+        "assets": "assets",
         "owner": "shareOwner",
         "receiver": "receiver",
-        "assets": "assets",
+        "sender": "caller",
         "shares": "shares"
       },
       "bindings": [
@@ -407,6 +781,33 @@
           "source": "view",
           "call": "maxRedeem(shareOwner)"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC4626ExceededMaxRedeem",
+          "args": [
+            "shareOwner",
+            "shares",
+            "maxRedeem"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "vaultAllowances[shareOwner][caller]",
+            "shares"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "receiver"
+          ]
+        }
       ]
     },
     {
@@ -415,22 +816,55 @@
     },
     {
       "id": "vestTransferFrom",
-      "guard": "from != address(0) && to != address(0) && vestOwners[tokenId] == from && (caller == from || vestTokenApprovals[tokenId] == caller || vestOperatorApprovals[from][caller])",
+      "guard": "to != address(0) && vestOwners[tokenId] != address(0) && (caller == vestOwners[tokenId] || vestTokenApprovals[tokenId] == caller || vestOperatorApprovals[vestOwners[tokenId]][caller]) && vestOwners[tokenId] == from",
       "event_id": "VestTransfer",
       "event_bindings": {
         "from": "from",
         "to": "to",
         "tokenId": "tokenId"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "vestOwners[tokenId]"
+          ]
+        }
+      ]
     },
     {
       "id": "vestSafeTransferFrom",
-      "guard": "from != address(0) && to != address(0) && vestOwners[tokenId] == from && (caller == from || vestTokenApprovals[tokenId] == caller || vestOperatorApprovals[from][caller]) && receiverAccepted",
+      "guard": "to != address(0) && vestOwners[tokenId] != address(0) && (caller == vestOwners[tokenId] || vestTokenApprovals[tokenId] == caller || vestOperatorApprovals[vestOwners[tokenId]][caller]) && vestOwners[tokenId] == from && receiverAccepted",
       "event_id": "VestTransfer",
       "event_bindings": {
-        "tokenId": "tokenId",
+        "from": "from",
         "to": "to",
-        "from": "from"
+        "tokenId": "tokenId"
       },
       "bindings": [
         {
@@ -438,6 +872,46 @@
           "type": "bool",
           "source": "callback",
           "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, from, tokenId, data) == IERC721Receiver.onERC721Received.selector"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "vestOwners[tokenId]"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
         }
       ]
     },
@@ -447,9 +921,25 @@
       "event_id": "VestApproval",
       "event_bindings": {
         "approved": "to",
-        "tokenId": "tokenId",
-        "owner": "vestOwners[tokenId]"
-      }
+        "owner": "vestOwners[tokenId]",
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InvalidApprover",
+          "args": [
+            "caller"
+          ]
+        }
+      ]
     },
     {
       "id": "vestSetApprovalForAll",
@@ -457,9 +947,18 @@
       "event_id": "VestApprovalForAll",
       "event_bindings": {
         "approved": "approved",
-        "owner": "caller",
-        "operator": "operator"
-      }
+        "operator": "operator",
+        "owner": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidOperator",
+          "args": [
+            "operator"
+          ]
+        }
+      ]
     },
     {
       "id": "vestCreate",
@@ -467,8 +966,8 @@
       "event_id": "VestTransfer",
       "event_bindings": {
         "from": "address(0)",
-        "tokenId": "tokenId",
-        "to": "beneficiary"
+        "to": "beneficiary",
+        "tokenId": "tokenId"
       }
     },
     {
@@ -476,9 +975,9 @@
       "guard": "vestOwners[tokenId] == caller && vestedAmount <= vestSchedules[tokenId].total && vestedAmount > vestClaimed[tokenId] && claimAmount == vestedAmount - vestClaimed[tokenId]",
       "event_id": "VestPayoutClaimed",
       "event_bindings": {
-        "tokenId": "tokenId",
+        "claimAmount": "claimAmount",
         "recipient": "caller",
-        "claimAmount": "claimAmount"
+        "tokenId": "tokenId"
       },
       "bindings": [
         {
@@ -491,7 +990,7 @@
     },
     {
       "id": "vestRevoke",
-      "guard": "vestCreators[tokenId] == caller && vestSchedules[tokenId].revocable && vestSchedules[tokenId].revokedAt == 0 && now > 0 && vestedAmount <= vestSchedules[tokenId].total && unvestedAmount == vestSchedules[tokenId].total - vestedAmount && revoked.total == vestedAmount && revoked.start == vestSchedules[tokenId].start && revoked.end == vestSchedules[tokenId].end && !revoked.revocable && revoked.revokedAt == now",
+      "guard": "vestCreators[tokenId] == caller && vestSchedules[tokenId].revocable && vestSchedules[tokenId].revokedAt == 0 && now > 0 && vestedAmount <= vestSchedules[tokenId].total && vestedAmount >= vestClaimed[tokenId] && unvestedAmount == vestSchedules[tokenId].total - vestedAmount && revoked.total == vestedAmount && revoked.start == vestSchedules[tokenId].start && revoked.end == vestSchedules[tokenId].end && !revoked.revocable && revoked.revokedAt == now",
       "bindings": [
         {
           "name": "now",
@@ -512,9 +1011,9 @@
       "guard": "from != address(0) && from == caller && vestOwners[tokenId] == from && vestClaimed[tokenId] >= vestSchedules[tokenId].total && claimedAmount == vestClaimed[tokenId]",
       "event_id": "VestTransfer",
       "event_bindings": {
-        "tokenId": "tokenId",
         "from": "from",
-        "to": "address(0)"
+        "to": "address(0)",
+        "tokenId": "tokenId"
       }
     }
   ],
@@ -1652,6 +2151,16 @@
       ]
     },
     {
+      "id": "ERC20InvalidApprover",
+      "signature": "ERC20InvalidApprover(address)",
+      "parameters": [
+        {
+          "name": "approver",
+          "type": "address"
+        }
+      ]
+    },
+    {
       "id": "ERC20InsufficientAllowance",
       "signature": "ERC20InsufficientAllowance(address,uint256,uint256)",
       "parameters": [
@@ -1923,6 +2432,55 @@
     {
       "name": "minter",
       "type": "address"
+    },
+    {
+      "name": "name",
+      "type": "string"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "decimals",
+      "type": "uint8"
+    }
+  ],
+  "genesis_events": [
+    {
+      "event": "RoleAdminChanged",
+      "bindings": {
+        "newAdminRole": "DEFAULT_ADMIN_ROLE",
+        "previousAdminRole": "DEFAULT_ADMIN_ROLE",
+        "role": "MINTER_ROLE"
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "name",
+      "returns": "string",
+      "value": "$name"
+    },
+    {
+      "name": "symbol",
+      "returns": "string",
+      "value": "$symbol"
+    },
+    {
+      "name": "decimals",
+      "returns": "uint8",
+      "value": "$decimals"
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IAccessControl",
+      "id": "0x7965db0b"
     }
   ]
 }

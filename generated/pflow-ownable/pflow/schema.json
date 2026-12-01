@@ -18,7 +18,16 @@
         "newOwner": "newOwner",
         "previousOwner": "caller"
       },
-      "access": "onlyOwner"
+      "access": "onlyOwner",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "OwnableInvalidOwner",
+          "args": [
+            "address(0)"
+          ]
+        }
+      ]
     },
     {
       "id": "renounceOwnership",

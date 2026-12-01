@@ -48,14 +48,23 @@
         "newOwner": "newOwner",
         "previousOwner": "caller"
       },
-      "access": "onlyOwner"
+      "access": "onlyOwner",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "OwnableInvalidOwner",
+          "args": [
+            "address(0)"
+          ]
+        }
+      ]
     },
     {
       "id": "renounceOwnership",
       "event_id": "OwnershipTransferred",
       "event_bindings": {
-        "previousOwner": "caller",
-        "newOwner": "address(0)"
+        "newOwner": "address(0)",
+        "previousOwner": "caller"
       },
       "access": "onlyOwner"
     },
@@ -64,10 +73,28 @@
       "guard": "to != address(0) && balances[caller] >= value",
       "event_id": "Transfer",
       "event_bindings": {
-        "value": "value",
         "from": "caller",
-        "to": "to"
-      }
+        "to": "to",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "caller",
+            "balances[caller]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "approve",
@@ -77,49 +104,110 @@
         "owner": "caller",
         "spender": "spender",
         "value": "value"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidSpender",
+          "args": [
+            "spender"
+          ]
+        }
+      ]
     },
     {
       "id": "transferFrom",
-      "guard": "from != address(0) && to != address(0) && allowances[from][caller] >= value && balances[from] >= value",
+      "guard": "allowances[from][caller] >= value && from != address(0) && to != address(0) && balances[from] >= value",
       "event_id": "Transfer",
       "event_bindings": {
-        "to": "to",
         "from": "from",
+        "to": "to",
         "value": "value"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "allowances[from][caller]",
+            "value"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InvalidApprover",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "from",
+            "balances[from]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "deposit",
       "guard": "receiver != address(0) && shares == assets * (totalSupply + 1) / (totalAssets + 1)",
       "event_id": "Deposit",
       "event_bindings": {
-        "shares": "shares",
         "assets": "assets",
+        "owner": "receiver",
         "sender": "caller",
-        "owner": "receiver"
-      }
+        "shares": "shares"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "receiver"
+          ]
+        }
+      ]
     },
     {
       "id": "mint",
       "guard": "receiver != address(0) && assets == (shares * (totalAssets + 1) + totalSupply) / (totalSupply + 1)",
       "event_id": "Deposit",
       "event_bindings": {
-        "sender": "caller",
         "assets": "assets",
-        "shares": "shares",
-        "owner": "receiver"
-      }
+        "owner": "receiver",
+        "sender": "caller",
+        "shares": "shares"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "receiver"
+          ]
+        }
+      ]
     },
     {
       "id": "withdraw",
-      "guard": "receiver != address(0) && assets <= maxWithdraw && shares == (assets * (totalSupply + 1) + totalAssets) / (totalAssets + 1) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares))",
+      "guard": "assets <= maxWithdraw && shares == (assets * (totalSupply + 1) + totalAssets) / (totalAssets + 1) && (caller == shareOwner || allowances[shareOwner][caller] >= shares) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares)) && receiver != address(0)",
       "event_id": "Withdraw",
       "event_bindings": {
-        "receiver": "receiver",
-        "owner": "shareOwner",
-        "sender": "caller",
         "assets": "assets",
+        "owner": "shareOwner",
+        "receiver": "receiver",
+        "sender": "caller",
         "shares": "shares"
       },
       "bindings": [
@@ -129,17 +217,44 @@
           "source": "view",
           "call": "maxWithdraw(shareOwner)"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC4626ExceededMaxWithdraw",
+          "args": [
+            "shareOwner",
+            "assets",
+            "maxWithdraw"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "allowances[shareOwner][caller]",
+            "shares"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "receiver"
+          ]
+        }
       ]
     },
     {
       "id": "redeem",
-      "guard": "receiver != address(0) && shares <= maxRedeem && assets == shares * (totalAssets + 1) / (totalSupply + 1) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares))",
+      "guard": "shares <= maxRedeem && assets == shares * (totalAssets + 1) / (totalSupply + 1) && (caller == shareOwner || allowances[shareOwner][caller] >= shares) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares)) && receiver != address(0)",
       "event_id": "Withdraw",
       "event_bindings": {
-        "receiver": "receiver",
-        "owner": "shareOwner",
-        "sender": "caller",
         "assets": "assets",
+        "owner": "shareOwner",
+        "receiver": "receiver",
+        "sender": "caller",
         "shares": "shares"
       },
       "bindings": [
@@ -148,6 +263,33 @@
           "type": "uint256",
           "source": "view",
           "call": "maxRedeem(shareOwner)"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC4626ExceededMaxRedeem",
+          "args": [
+            "shareOwner",
+            "shares",
+            "maxRedeem"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "allowances[shareOwner][caller]",
+            "shares"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "receiver"
+          ]
         }
       ]
     },
@@ -571,6 +713,16 @@
       ]
     },
     {
+      "id": "ERC20InvalidApprover",
+      "signature": "ERC20InvalidApprover(address)",
+      "parameters": [
+        {
+          "name": "approver",
+          "type": "address"
+        }
+      ]
+    },
+    {
       "id": "ERC20InsufficientAllowance",
       "signature": "ERC20InsufficientAllowance(address,uint256,uint256)",
       "parameters": [
@@ -629,6 +781,35 @@
     {
       "name": "initialOwner",
       "type": "address"
+    },
+    {
+      "name": "name",
+      "type": "string"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "decimals",
+      "type": "uint8"
+    }
+  ],
+  "views": [
+    {
+      "name": "name",
+      "returns": "string",
+      "value": "$name"
+    },
+    {
+      "name": "symbol",
+      "returns": "string",
+      "value": "$symbol"
+    },
+    {
+      "name": "decimals",
+      "returns": "uint8",
+      "value": "$decimals"
     }
   ]
 }

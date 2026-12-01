@@ -92,18 +92,26 @@ pub fn execute_decrement(
         });
     }
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    let mut guard_error: Option<String> = None;
-    // 0: count > 0
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("decrement", 1, "count > 0"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: count > 0
     match pflow::clause(pflow::gt(read_count(st), Ok(0i64)))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("decrement", 0, "count > 0")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "decrement".into(),
             detail,

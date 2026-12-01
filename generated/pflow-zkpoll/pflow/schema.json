@@ -41,17 +41,26 @@
       "guard": "newOwner != address(0)",
       "event_id": "OwnershipTransferred",
       "event_bindings": {
-        "previousOwner": "caller",
-        "newOwner": "newOwner"
+        "newOwner": "newOwner",
+        "previousOwner": "caller"
       },
-      "access": "onlyOwner"
+      "access": "onlyOwner",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "OwnableInvalidOwner",
+          "args": [
+            "address(0)"
+          ]
+        }
+      ]
     },
     {
       "id": "renounceOwnership",
       "event_id": "OwnershipTransferred",
       "event_bindings": {
-        "previousOwner": "caller",
-        "newOwner": "address(0)"
+        "newOwner": "address(0)",
+        "previousOwner": "caller"
       },
       "access": "onlyOwner"
     },
@@ -76,8 +85,8 @@
       "guard": "pollConfig == 1 && !nullifiers[nullifier] && weight > 0 && proofValid",
       "event_id": "VoteCast",
       "event_bindings": {
-        "nullifier": "nullifier",
-        "choice": "choice"
+        "choice": "choice",
+        "nullifier": "nullifier"
       },
       "bindings": [
         {

@@ -3,7 +3,7 @@
   "generator": "pflow-cosmwasm 0.1.0",
   "lib": "pflow_accesscontrolenumerable",
   "model": {
-    "cid": "cid:6ddbc5ad240fbfe29f626d97c6690b582709e899401d8d444bf9f63ffd1a4df7",
+    "cid": "cid:1d048eb300df111c880064f022ee3277f7504b23447046f7faa54703016dbb8b",
     "name": "AccessControlEnumerable",
     "version": "1.0.0"
   },

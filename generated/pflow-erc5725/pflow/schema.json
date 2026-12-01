@@ -74,30 +74,72 @@
         "newOwner": "newOwner",
         "previousOwner": "caller"
       },
-      "access": "onlyOwner"
+      "access": "onlyOwner",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "OwnableInvalidOwner",
+          "args": [
+            "address(0)"
+          ]
+        }
+      ]
     },
     {
       "id": "renounceOwnership",
       "event_id": "OwnershipTransferred",
       "event_bindings": {
-        "previousOwner": "caller",
-        "newOwner": "address(0)"
+        "newOwner": "address(0)",
+        "previousOwner": "caller"
       },
       "access": "onlyOwner"
     },
     {
       "id": "transferFrom",
-      "guard": "from != address(0) && to != address(0) && owners[tokenId] == from && (caller == from || tokenApprovals[tokenId] == caller || operatorApprovals[from][caller])",
+      "guard": "to != address(0) && owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from",
       "event_id": "Transfer",
       "event_bindings": {
         "from": "from",
-        "tokenId": "tokenId",
-        "to": "to"
-      }
+        "to": "to",
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "owners[tokenId]"
+          ]
+        }
+      ]
     },
     {
       "id": "safeTransferFrom",
-      "guard": "from != address(0) && to != address(0) && owners[tokenId] == from && (caller == from || tokenApprovals[tokenId] == caller || operatorApprovals[from][caller]) && receiverAccepted",
+      "guard": "to != address(0) && owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from && receiverAccepted",
       "event_id": "Transfer",
       "event_bindings": {
         "from": "from",
@@ -111,6 +153,46 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, from, tokenId, data) == IERC721Receiver.onERC721Received.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "owners[tokenId]"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
@@ -118,20 +200,45 @@
       "guard": "owners[tokenId] != address(0) && (owners[tokenId] == caller || operatorApprovals[owners[tokenId]][caller])",
       "event_id": "Approval",
       "event_bindings": {
-        "tokenId": "tokenId",
+        "approved": "to",
         "owner": "owners[tokenId]",
-        "approved": "to"
-      }
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InvalidApprover",
+          "args": [
+            "caller"
+          ]
+        }
+      ]
     },
     {
       "id": "setApprovalForAll",
       "guard": "operator != address(0)",
       "event_id": "ApprovalForAll",
       "event_bindings": {
+        "approved": "approved",
         "operator": "operator",
-        "owner": "caller",
-        "approved": "approved"
-      }
+        "owner": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidOperator",
+          "args": [
+            "operator"
+          ]
+        }
+      ]
     },
     {
       "id": "create",
@@ -139,8 +246,8 @@
       "event_id": "Transfer",
       "event_bindings": {
         "from": "address(0)",
-        "tokenId": "tokenId",
-        "to": "beneficiary"
+        "to": "beneficiary",
+        "tokenId": "tokenId"
       }
     },
     {
@@ -148,9 +255,9 @@
       "guard": "owners[tokenId] == caller && vestedAmount <= schedules[tokenId].total && vestedAmount > claimed[tokenId] && claimAmount == vestedAmount - claimed[tokenId]",
       "event_id": "PayoutClaimed",
       "event_bindings": {
-        "tokenId": "tokenId",
         "claimAmount": "claimAmount",
-        "recipient": "caller"
+        "recipient": "caller",
+        "tokenId": "tokenId"
       },
       "bindings": [
         {
@@ -163,7 +270,7 @@
     },
     {
       "id": "revoke",
-      "guard": "creators[tokenId] == caller && schedules[tokenId].revocable && schedules[tokenId].revokedAt == 0 && now > 0 && vestedAmount <= schedules[tokenId].total && unvestedAmount == schedules[tokenId].total - vestedAmount && revoked.total == vestedAmount && revoked.start == schedules[tokenId].start && revoked.end == schedules[tokenId].end && !revoked.revocable && revoked.revokedAt == now",
+      "guard": "creators[tokenId] == caller && schedules[tokenId].revocable && schedules[tokenId].revokedAt == 0 && now > 0 && vestedAmount <= schedules[tokenId].total && vestedAmount >= claimed[tokenId] && unvestedAmount == schedules[tokenId].total - vestedAmount && revoked.total == vestedAmount && revoked.start == schedules[tokenId].start && revoked.end == schedules[tokenId].end && !revoked.revocable && revoked.revokedAt == now",
       "bindings": [
         {
           "name": "now",
@@ -737,6 +844,63 @@
     {
       "name": "initialOwner",
       "type": "address"
+    },
+    {
+      "name": "name",
+      "type": "string"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "baseURI",
+      "type": "string"
+    }
+  ],
+  "views": [
+    {
+      "name": "name",
+      "returns": "string",
+      "value": "$name"
+    },
+    {
+      "name": "symbol",
+      "returns": "string",
+      "value": "$symbol"
+    },
+    {
+      "name": "tokenURI",
+      "params": [
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ],
+      "returns": "string",
+      "value": "concat($baseURI, tokenId)",
+      "require": "owners[tokenId] != address(0)",
+      "error": {
+        "clause": 1,
+        "error": "ERC721NonexistentToken",
+        "args": [
+          "tokenId"
+        ]
+      }
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IERC721",
+      "id": "0x80ac58cd"
+    },
+    {
+      "name": "IERC721Metadata",
+      "id": "0x5b5e139f"
     }
   ]
 }

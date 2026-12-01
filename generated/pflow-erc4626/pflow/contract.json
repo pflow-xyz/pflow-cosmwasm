@@ -3,7 +3,7 @@
   "generator": "pflow-cosmwasm 0.1.0",
   "lib": "pflow_erc4626",
   "model": {
-    "cid": "cid:4e870f86cc06a7c61761ef22ea73c1239559a15903b54df47a1bf81e978c3269",
+    "cid": "cid:152803069f899f300e7d167af110ae4de0caa0940de9f81ad994c261d18e3080",
     "name": "ERC4626",
     "version": "1.0.0"
   },

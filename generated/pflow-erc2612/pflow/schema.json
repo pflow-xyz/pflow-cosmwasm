@@ -47,8 +47,8 @@
       "guard": "!hasRole(role, account)",
       "event_id": "RoleGranted",
       "event_bindings": {
-        "role": "role",
         "account": "account",
+        "role": "role",
         "sender": "caller"
       },
       "access": "onlyRole(getRoleAdmin(role))"
@@ -70,50 +70,126 @@
       "event_id": "RoleRevoked",
       "event_bindings": {
         "account": "callerConfirmation",
-        "sender": "caller",
-        "role": "role"
-      }
+        "role": "role",
+        "sender": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "AccessControlBadConfirmation"
+        }
+      ]
     },
     {
       "id": "transfer",
       "guard": "to != address(0) && balances[caller] >= value",
       "event_id": "Transfer",
       "event_bindings": {
-        "to": "to",
         "from": "caller",
+        "to": "to",
         "value": "value"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "caller",
+            "balances[caller]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "approve",
       "guard": "spender != address(0) && current == allowances[caller][spender]",
       "event_id": "Approval",
       "event_bindings": {
+        "owner": "caller",
         "spender": "spender",
-        "value": "value",
-        "owner": "caller"
-      }
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidSpender",
+          "args": [
+            "spender"
+          ]
+        }
+      ]
     },
     {
       "id": "transferFrom",
-      "guard": "from != address(0) && to != address(0) && allowances[from][caller] >= value && balances[from] >= value",
+      "guard": "allowances[from][caller] >= value && from != address(0) && to != address(0) && balances[from] >= value",
       "event_id": "Transfer",
       "event_bindings": {
         "from": "from",
         "to": "to",
         "value": "value"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "allowances[from][caller]",
+            "value"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InvalidApprover",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "from",
+            "balances[from]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "mint",
       "guard": "to != address(0)",
       "event_id": "Transfer",
       "event_bindings": {
-        "value": "amount",
         "from": "address(0)",
-        "to": "to"
+        "to": "to",
+        "value": "amount"
       },
-      "access": "onlyRole(MINTER_ROLE)"
+      "access": "onlyRole(MINTER_ROLE)",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
+      ]
     },
     {
       "id": "burn",
@@ -123,11 +199,22 @@
         "from": "caller",
         "to": "address(0)",
         "value": "value"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "caller",
+            "balances[caller]",
+            "value"
+          ]
+        }
+      ]
     },
     {
       "id": "permit",
-      "guard": "now <= deadline && signatureValid && owner != address(0) && spender != address(0) && current == allowances[owner][spender]",
+      "guard": "now <= deadline && signer == owner && owner != address(0) && spender != address(0) && current == allowances[owner][spender]",
       "event_id": "Approval",
       "event_bindings": {
         "owner": "owner",
@@ -142,10 +229,41 @@
           "call": "block.timestamp"
         },
         {
-          "name": "signatureValid",
-          "type": "bool",
+          "name": "signer",
+          "type": "address",
           "source": "signature",
-          "call": "ecrecover(EIP-712 digest of Permit(owner, spender, value, nonces[owner], deadline), v, r, s) == owner"
+          "call": "ecrecover(EIP-712 digest of Permit(owner, spender, value, nonces[owner], deadline), v, r, s), address(0) for a malformed signature or an s in the upper half"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC2612ExpiredSignature",
+          "args": [
+            "deadline"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC2612InvalidSigner",
+          "args": [
+            "signer",
+            "owner"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InvalidApprover",
+          "args": [
+            "owner"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC20InvalidSpender",
+          "args": [
+            "spender"
+          ]
         }
       ]
     }
@@ -472,6 +590,16 @@
       ]
     },
     {
+      "id": "ERC20InvalidApprover",
+      "signature": "ERC20InvalidApprover(address)",
+      "parameters": [
+        {
+          "name": "approver",
+          "type": "address"
+        }
+      ]
+    },
+    {
       "id": "ERC20InsufficientAllowance",
       "signature": "ERC20InsufficientAllowance(address,uint256,uint256)",
       "parameters": [
@@ -532,6 +660,55 @@
     {
       "name": "minter",
       "type": "address"
+    },
+    {
+      "name": "name",
+      "type": "string"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "decimals",
+      "type": "uint8"
+    }
+  ],
+  "genesis_events": [
+    {
+      "event": "RoleAdminChanged",
+      "bindings": {
+        "newAdminRole": "DEFAULT_ADMIN_ROLE",
+        "previousAdminRole": "DEFAULT_ADMIN_ROLE",
+        "role": "MINTER_ROLE"
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "name",
+      "returns": "string",
+      "value": "$name"
+    },
+    {
+      "name": "symbol",
+      "returns": "string",
+      "value": "$symbol"
+    },
+    {
+      "name": "decimals",
+      "returns": "uint8",
+      "value": "$decimals"
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IAccessControl",
+      "id": "0x7965db0b"
     }
   ]
 }

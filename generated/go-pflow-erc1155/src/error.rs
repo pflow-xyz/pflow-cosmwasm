@@ -33,19 +33,8 @@ pub enum ContractError {
     #[error("[pflow:capacity_exceeded at={state}] action {action}")]
     CapacityExceeded { action: String, state: String },
 
-    /// OpenZeppelin `Ownable`: the sender is not the owner.
-    #[error("[pflow:unauthorized at={action}] OwnableUnauthorizedAccount({account})")]
-    OwnableUnauthorizedAccount { action: String, account: String },
-
-    /// OpenZeppelin `AccessControl`: the sender lacks the role.
-    #[error("[pflow:unauthorized at={action}] AccessControlUnauthorizedAccount({account}, {needed_role})")]
-    AccessControlUnauthorizedAccount {
-        action: String,
-        account: String,
-        needed_role: String,
-    },
-
-    /// Guard clause `clause` (0-based, in `&&` order) is false.
+    /// Guard clause `clause` (1-based, in `&&` order) is false, and the
+    /// standard names no error for it.
     #[error("[pflow:guard_false at={action} clause={clause}] {expr}")]
     GuardFailed {
         action: String,

@@ -361,19 +361,8 @@ pub enum ContractError {{
     #[error("[pflow:capacity_exceeded at={{state}}] action {{action}}")]
     CapacityExceeded {{ action: String, state: String }},
 
-    /// OpenZeppelin `Ownable`: the sender is not the owner.
-    #[error("[pflow:unauthorized at={{action}}] OwnableUnauthorizedAccount({{account}})")]
-    OwnableUnauthorizedAccount {{ action: String, account: String }},
-
-    /// OpenZeppelin `AccessControl`: the sender lacks the role.
-    #[error("[pflow:unauthorized at={{action}}] AccessControlUnauthorizedAccount({{account}}, {{needed_role}})")]
-    AccessControlUnauthorizedAccount {{
-        action: String,
-        account: String,
-        needed_role: String,
-    }},
-
-{declared}    /// Guard clause `clause` (0-based, in `&&` order) is false.
+{access}{declared}    /// Guard clause `clause` (1-based, in `&&` order) is false, and the
+    /// standard names no error for it.
     #[error("[pflow:guard_false at={{action}} clause={{clause}}] {{expr}}")]
     GuardFailed {{
         action: String,
@@ -381,7 +370,7 @@ pub enum ContractError {{
         expr: String,
     }},
 
-    /// The guard has no value: int64 overflow, division by zero.
+{refused}    /// The guard has no value: int64 overflow, division by zero.
     #[error("[pflow:guard_error at={{action}}] {{detail}}")]
     GuardError {{ action: String, detail: String }},
 
@@ -395,37 +384,97 @@ pub enum ContractError {{
 }}
 "#,
         header = header(ir),
+        access = access_errors(ir),
+        refused = if needs(ir).callbacks {
+            "    /// Settled in `reply`: the receiver a callback clause called\n    /// refused (the clause's error), or it accepted and an arc had failed\n    /// (the arc's), each rendered when the transition ran.\n    #[error(\"{text}\")]\n    Refused { text: String },\n\n"
+        } else {
+            ""
+        },
         declared = declared_errors(ir),
     )
 }
 
-/// The ContractError variants for the OpenZeppelin errors the schema
-/// declares (`Schema.errors`), raised by the guard clause each stands for.
+/// The access modifiers' errors: OpenZeppelin's when the schema declares
+/// them (`firing::access_error`), else `Unauthorized`.
+fn access_errors(ir: &Ir) -> String {
+    let mut out = String::new();
+    let owner = ir.actions.iter().any(|a| matches!(a.access, crate::ir::Access::Owner));
+    let role = ir.actions.iter().any(|a| matches!(a.access, crate::ir::Access::Role(..)));
+    let mut plain = false;
+    if owner {
+        if ir.declares("OwnableUnauthorizedAccount") {
+            out.push_str("    /// OpenZeppelin `Ownable`: the sender is not the owner.\n    #[error(\"[pflow:unauthorized at={action}] OwnableUnauthorizedAccount({account})\")]\n    OwnableUnauthorizedAccount { action: String, account: String },\n\n");
+        } else {
+            plain = true;
+        }
+    }
+    if role {
+        if ir.declares("AccessControlUnauthorizedAccount") {
+            out.push_str("    /// OpenZeppelin `AccessControl`: the sender lacks the role.\n    #[error(\"[pflow:unauthorized at={action}] AccessControlUnauthorizedAccount({account}, {needed_role})\")]\n    AccessControlUnauthorizedAccount {\n        action: String,\n        account: String,\n        needed_role: String,\n    },\n\n");
+        } else {
+            plain = true;
+        }
+    }
+    if plain {
+        out.push_str("    /// The sender fails the access modifier, and the schema declares no\n    /// error for it.\n    #[error(\"[pflow:unauthorized at={action}] {account}\")]\n    Unauthorized { action: String, account: String },\n\n");
+    }
+    out
+}
+
+/// The ContractError variants for the custom errors the schema declares
+/// (`Schema.errors`), each with its parameters, raised by the guard clauses
+/// that name it (`Action.errors`) and the views that require it.
 fn declared_errors(ir: &Ir) -> String {
     let mut out = String::new();
     for e in &ir.errors {
-        if ACCESS_ERRORS.contains(&e.as_str()) {
+        if ACCESS_ERRORS.contains(&e.id.as_str()) {
             continue;
         }
-        let used: Vec<String> = ir
+        let mut used: Vec<String> = ir
             .actions
             .iter()
             .flat_map(|a| {
                 a.clause_errors
                     .iter()
                     .zip(&a.clause_texts)
-                    .filter(|(x, _)| x.as_deref() == Some(e.as_str()))
+                    .filter(|(x, _)| x.as_ref().is_some_and(|x| x.error == e.id))
                     .map(|(_, t)| format!("`{}: {t}`", a.id))
             })
             .collect();
+        used.extend(
+            ir.views
+                .iter()
+                .filter(|v| v.error.as_ref().is_some_and(|x| x.error == e.id))
+                .map(|v| format!("view `{}: {}`", v.name, v.require_text)),
+        );
         let doc = if used.is_empty() {
-            "declared by the schema; no guard clause raises it here".to_string()
+            "declared by the schema; nothing raises it here".to_string()
         } else {
             format!("raised by {}", used.join(", "))
         };
+        let shown: Vec<String> = e
+            .params
+            .iter()
+            .map(|(n, _)| format!("{{{}}}", snake(n)))
+            .collect();
+        let fields: String = e
+            .params
+            .iter()
+            .map(|(n, t)| format!("        /// `{t} {n}`.\n        {}: String,\n", snake(n)))
+            .collect();
         let _ = write!(
             out,
-            "    /// OpenZeppelin `{e}`: {doc}.\n    #[error(\"[pflow:guard_false at={{action}} clause={{clause}}] {e}: {{expr}}\")]\n    {e} {{\n        action: String,\n        clause: u32,\n        expr: String,\n    }},\n\n"
+            "    /// `{sig}`: {doc}.\n    #[error(\"[pflow:guard_false at={{action}} clause={{clause}}] {id}({args})\")]\n    {id} {{\n        action: String,\n        clause: u32,\n{fields}    }},\n\n",
+            sig = e.id.clone()
+                + "("
+                + &e.params
+                    .iter()
+                    .map(|(n, t)| format!("{t} {n}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+                + ")",
+            id = e.id,
+            args = shown.join(", "),
         );
     }
     out
@@ -434,16 +483,32 @@ fn declared_errors(ir: &Ir) -> String {
 /// Raised by the access modifiers, not by a clause.
 const ACCESS_ERRORS: &[&str] = &["OwnableUnauthorizedAccount", "AccessControlUnauthorizedAccount"];
 
-/// The error a false clause `i` of `a` reverts with.
-fn clause_fail(a: &ActionIr, i: usize) -> String {
+/// The error clause `i` (0-based) of `a` reverts with: its custom error,
+/// the arguments read now (a value that has none renders as `?`), or
+/// `GuardFailed`. The clause in the error is 1-based.
+fn clause_fail(gx: &Gx, a: &ActionIr, i: usize) -> String {
     match &a.clause_errors[i] {
-        Some(e) => format!(
-            "ContractError::{e} {{ action: {}.into(), clause: {i}, expr: {}.into() }}",
+        Some(ce) => error_ctor(gx, ce, &a.id, i + 1),
+        None => format!(
+            "guard_failed({}, {}, {})",
             q(&a.id),
+            i + 1,
             q(&a.clause_texts[i])
         ),
-        None => format!("guard_failed({}, {i}, {})", q(&a.id), q(&a.clause_texts[i])),
     }
+}
+
+/// `ContractError::<E> { .. }` for a clause error raised at `at`.
+fn error_ctor(gx: &Gx, ce: &crate::ir::ClauseErr, at: &str, clause: usize) -> String {
+    let mut f = String::new();
+    for (n, e, _) in &ce.args {
+        let _ = write!(f, " {}: pflow::arg({}),", snake(n), gx.x(e));
+    }
+    format!(
+        "ContractError::{} {{ action: {}.into(), clause: {clause},{f} }}",
+        ce.error,
+        q(at)
+    )
 }
 
 /// The runtime every generated contract carries: pflow's integers and
@@ -595,6 +660,27 @@ pub fn or(a: G<bool>, b: impl FnOnce() -> G<bool>) -> G<bool> {
 }
 
 /// A top-level guard clause: its value, or its evaluation error as text.
+/// A value the transition needs (an event attribute): no value is a
+/// guard error.
+pub fn value<T>(g: G<T>, action: &str) -> Result<T, ContractError> {
+    match g {
+        Ok(v) => Ok(v),
+        Err(Gx::Eval(detail)) => Err(ContractError::GuardError {
+            action: action.into(),
+            detail,
+        }),
+        Err(Gx::Std(e)) => Err(e.into()),
+    }
+}
+
+/// A custom error's argument as text: `?` when it has no value.
+pub fn arg<T: std::fmt::Display>(g: G<T>) -> String {
+    match g {
+        Ok(v) => v.to_string(),
+        Err(_) => "?".into(),
+    }
+}
+
 pub fn clause(g: G<bool>) -> Result<Result<bool, String>, ContractError> {
     match g {
         Ok(b) => Ok(Ok(b)),
@@ -715,17 +801,22 @@ pub fn batch_len(lists: &[(&str, usize)]) -> Result<usize, ContractError> {
 
 /// ERC-2612 `permit`'s signature check.
 const PERMIT_RS: &str = r#"
-//! ERC-2612 `permit` on CosmWasm: the `signatureValid` binding.
+//! ERC-2612 `permit` on CosmWasm: the `signer` binding, the address that
+//! signed the permit (Solidity's `ecrecover`).
 //!
 //! The message carries `pubkey` (a 33-byte compressed secp256k1 key) and
-//! `signature` (64 bytes, r || s). The signature is valid iff
-//! `deps.api.secp256k1_verify` accepts it over the EIP-712 digest of
-//! `Permit(owner, spender, value, nonces[owner], deadline)` and the key's
-//! Cosmos address (bech32 of `ripemd160(sha256(pubkey))`, through
-//! `addr_humanize`) is `owner`. EIP-712 on Cosmos: the domain is
-//! `EIP712Domain(string name,string version,string chainId,string
-//! verifyingContract)` with the model's name, version `1`, the chain id and
-//! the contract's address, and addresses are hashed as strings (bech32).
+//! `signature` (64 bytes, r || s). The signer is the key's Cosmos address
+//! (bech32 of `ripemd160(sha256(pubkey))`, through `addr_humanize`) when
+//! `deps.api.secp256k1_verify` accepts the signature over the EIP-712
+//! digest of `Permit(owner, spender, value, nonces[owner], deadline)`, and
+//! `address(0)` (the empty string) for a malformed signature, an `s` in the
+//! upper half of the curve order (as OpenZeppelin's `ECDSA.recover`
+//! refuses), or one that does not verify. The guard then requires `signer
+//! == owner` (`ERC2612InvalidSigner(signer, owner)`). EIP-712 on Cosmos:
+//! the domain is `EIP712Domain(string name,string version,string chainId,
+//! string verifyingContract)` with the model's name, version `1`, the chain
+//! id and the contract's address, and addresses are hashed as strings
+//! (bech32).
 
 use cosmwasm_std::{Api, Binary, CanonicalAddr, Env, StdResult, Uint256};
 use ripemd::Ripemd160;
@@ -787,9 +878,15 @@ pub fn address_of(api: &dyn Api, pubkey: &[u8]) -> StdResult<String> {
         .into_string())
 }
 
-/// `signatureValid`.
+/// Half the secp256k1 group order: a signature's `s` above it is refused.
+const HALF_N: [u8; 32] = [
+    0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x5d, 0x57, 0x6e, 0x73, 0x57, 0xa4, 0x50, 0x1d, 0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa0,
+];
+
+/// `signer`: the permit's signer, or `""` (`address(0)`).
 #[allow(clippy::too_many_arguments)]
-pub fn valid(
+pub fn signer(
     api: &dyn Api,
     env: &Env,
     name: &str,
@@ -800,15 +897,15 @@ pub fn valid(
     deadline: Uint256,
     pubkey: &Binary,
     signature: &Binary,
-) -> StdResult<bool> {
-    if pubkey.len() != 33 || signature.len() != 64 || owner.is_empty() {
-        return Ok(false);
+) -> StdResult<String> {
+    if pubkey.len() != 33 || signature.len() != 64 || signature[32..] > HALF_N[..] {
+        return Ok(String::new());
     }
     let d = digest(env, name, owner, spender, value, nonce, deadline);
     if !api.secp256k1_verify(&d, signature, pubkey).unwrap_or(false) {
-        return Ok(false);
+        return Ok(String::new());
     }
-    Ok(address_of(api, pubkey)? == owner)
+    address_of(api, pubkey)
 }
 "#;
 
@@ -1053,6 +1150,54 @@ pub enum ReceiverMsg {{
             val_ty(ir, g.ty)
         );
     }
+    for m in &ir.meta {
+        let _ = writeln!(
+            inst,
+            "    /// Genesis parameter `{}` ({}): metadata the views return.\n    pub {}: {},",
+            m.name,
+            m.ty,
+            snake(&m.name),
+            meta_ty(&m.ty)
+        );
+    }
+    for v in &ir.views {
+        let rt = view_ty(&v.returns);
+        let _ = writeln!(
+            query,
+            "    /// The declared view `{}`: {}.{}",
+            v.name,
+            view_doc(v),
+            match &v.error {
+                Some(e) => format!(
+                    "\n    /// Fails with `{}` unless `{}`.",
+                    e.error, v.require_text
+                ),
+                None => String::new(),
+            }
+        );
+        let _ = writeln!(query, "    #[returns({rt})]");
+        if v.params.is_empty() {
+            let _ = writeln!(query, "    {} {{}},", camel(&v.name));
+        } else {
+            let _ = writeln!(query, "    {} {{", camel(&v.name));
+            for p in &v.params {
+                let _ = writeln!(query, "        {}: {},", snake(&p.name), val_ty(ir, p.ty));
+            }
+            let _ = writeln!(query, "    }},");
+        }
+    }
+    if !ir.interfaces.is_empty() {
+        let list: Vec<String> = ir
+            .interfaces
+            .iter()
+            .map(|(n, id)| format!("`{id}` ({n})"))
+            .collect();
+        let _ = writeln!(
+            query,
+            "    /// ERC-165 `supportsInterface`: whether `interface_id` (the Solidity\n    /// interface id, `0x` and 8 hex digits, any case) is one this contract\n    /// realizes: {}. CosmWasm has no ERC-165; the ids name the Solidity\n    /// interfaces whose functions this contract's messages and queries\n    /// stand for, so a client can ask the same question of either.\n    #[returns(bool)]\n    SupportsInterface {{ interface_id: String }},",
+            list.join(", ")
+        );
+    }
     let body = format!(
         r#"
 /// The deployment's genesis parameters (the schema's `genesis`): `$name`
@@ -1122,6 +1267,36 @@ pub struct ModelResponse {{
     )
 }
 
+/// The storage item of a metadata genesis parameter.
+fn meta_const(name: &str) -> String {
+    format!("META_{}", konst(name))
+}
+
+/// A metadata genesis parameter's Rust type.
+fn meta_ty(t: &str) -> &'static str {
+    match t {
+        "uint8" => "u8",
+        _ => "String",
+    }
+}
+
+/// A view's Rust return type.
+fn view_ty(t: &str) -> &'static str {
+    match t {
+        "uint8" => "u8",
+        _ => "String",
+    }
+}
+
+fn view_doc(v: &crate::ir::ViewIr) -> String {
+    match &v.value {
+        crate::ir::ViewValue::Meta(m) => format!("the genesis parameter `{m}`"),
+        crate::ir::ViewValue::Uri { base, id } => format!(
+            "`{base}` followed by `{id}` in decimal, or the empty string when `{base}` is empty (OpenZeppelin's `tokenURI`)"
+        ),
+    }
+}
+
 /// The states a guard, an access rule or a view reads through `read_*`.
 fn guard_reads(ir: &Ir) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -1146,6 +1321,32 @@ fn guard_reads(ir: &Ir) -> BTreeSet<String> {
                 visit(e);
             }
         }
+        for ce in a.clause_errors.iter().flatten() {
+            for (_, e, _) in &ce.args {
+                visit(e);
+            }
+        }
+        for em in &a.emits {
+            for (_, e, _) in &em.attrs {
+                visit(e);
+            }
+            if let Some(w) = &em.when {
+                visit(w);
+            }
+        }
+    }
+    for v in &ir.views {
+        if let Some(r) = &v.require {
+            visit(r);
+        }
+        for (_, e, _) in v.error.iter().flat_map(|ce| &ce.args) {
+            visit(e);
+        }
+    }
+    for em in &ir.genesis_events {
+        for (_, e, _) in &em.attrs {
+            visit(e);
+        }
     }
     out
 }
@@ -1165,14 +1366,31 @@ pub const SEQ: Item<u64> = Item::new("pflow:seq");
 #[cw_serde]
 pub struct Pending {
     pub action: String,
+    /// The callback clause, 1-based.
     pub clause: u32,
     pub expr: String,
     pub receiver: String,
     pub hook: String,
+    /// The error the transaction reverts with if the receiver refuses:
+    /// the clause's, its arguments read before the effect.
+    pub refusal: String,
+    /// The error an arc raised, held until the receiver answers.
+    pub effect_error: Option<String>,
 }
 
 pub const PENDING: Item<Pending> = Item::new("pflow:pending");
 "#,
+        );
+    }
+    for m in &ir.meta {
+        let _ = writeln!(
+            b,
+            "\n/// Genesis parameter `{}` ({}), for the views.\npub const {}: Item<{}> = Item::new({});",
+            m.name,
+            m.ty,
+            meta_const(&m.name),
+            meta_ty(&m.ty),
+            q(&format!("pflow:meta:{}", m.name))
         );
     }
     let reads = guard_reads(ir);
@@ -1384,8 +1602,11 @@ impl Gx<'_> {
                 if let Some(s) = self.ir.state(n) {
                     return format!("read_{}(st)", fname(&s.id));
                 }
-                if self.a.binding(n).is_some() {
-                    return format!("Ok({})", snake(n));
+                if let Some(b) = self.a.binding(n) {
+                    return match b.ty {
+                        Scalar::Uint | Scalar::Bool => format!("Ok({})", snake(n)),
+                        _ => format!("Ok({}.clone())", snake(n)),
+                    };
                 }
                 match self.param(n).expect("typed") {
                     Scalar::Uint => format!("pflow::int_of({})", snake(n)),
@@ -1474,6 +1695,15 @@ fn is_list(a: &ActionIr, o: &Operand) -> bool {
 }
 
 /// The attribute value an event carries for an operand.
+/// An event attribute computed from a typed expression (a `String`).
+fn attr_of(gx: &Gx, x: &Node, ty: Scalar, action: &str) -> String {
+    let v = format!("pflow::value({}, {})?", gx.x(x), q(action));
+    match ty {
+        Scalar::Addr | Scalar::Bytes32 => v,
+        _ => format!("{v}.to_string()"),
+    }
+}
+
 fn attr_value(ir: &Ir, a: &ActionIr, o: &Operand) -> String {
     match o {
         Operand::Caller => "caller.clone()".into(),
@@ -1736,7 +1966,7 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             } => {
                 let _ = writeln!(
                     binds,
-                    "    let {v}: bool = permit::valid(\n        deps.api,\n        &env,\n        MODEL_NAME,\n        &{o},\n        &{s},\n        {val},\n        load_{n}(deps.storage, &{o})?,\n        {d},\n        &pubkey,\n        &signature,\n    )?;",
+                    "    let {v}: String = permit::signer(\n        deps.api,\n        &env,\n        MODEL_NAME,\n        &{o},\n        &{s},\n        {val},\n        load_{n}(deps.storage, &{o})?,\n        {d},\n        &pubkey,\n        &signature,\n    )?;",
                     o = snake(owner),
                     s = snake(spender),
                     val = snake(value),
@@ -1783,42 +2013,109 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
     let callback = a.callback();
     if !a.clauses.is_empty() {
         let mut checks = String::new();
+        let mut arms = String::new();
+        for i in 0..a.clauses.len() {
+            let _ = writeln!(arms, "        {} => {},", i + 1, clause_fail(&gx, a, i));
+        }
+        let _ = write!(
+            checks,
+            "    let fail = |clause: u32| -> ContractError {{\n        match clause {{\n{arms}            _ => unreachable!(\"no clause {{clause}}\"),\n        }}\n    }};\n"
+        );
         for (i, c) in a.clauses.iter().enumerate() {
+            let n = i + 1;
             let text = &a.clause_texts[i];
-            let _ = writeln!(checks, "    // {i}: {text}");
-            let fail = clause_fail(a, i);
+            let _ = writeln!(checks, "    // {n}: {text}");
             if matches!(callback, Some((_, k)) if k == i) {
                 // The callback clause: known now unless the receiver is a
                 // contract, whose answer settles it in `reply`.
                 let (bd, _) = callback.expect("matched");
                 let _ = write!(
                     checks,
-                    "    if !callback && !{} {{\n        return Err({fail});\n    }}\n",
+                    "    if !callback && !{} {{\n        return Err(fail(guard_error.as_ref().map_or({n}, |(j, _)| *j)));\n    }}\n",
                     snake(&bd.name)
                 );
                 continue;
             }
+            let after_callback = matches!(callback, Some((_, k)) if i > k);
+            let on_false = if after_callback {
+                // The receiver's answer comes first: this refusal waits for it.
+                let k1 = callback.expect("after").1 + 1;
+                format!("{{\n            let j = guard_error.as_ref().map_or({n}, |(j, _)| *j);\n            if callback && j > {k1} {{\n                deferred.get_or_insert(fail(j).to_string());\n            }} else {{\n                return Err(fail(j));\n            }}\n        }}")
+            } else {
+                format!("return Err(fail(guard_error.as_ref().map_or({n}, |(j, _)| *j))),")
+            };
             let _ = write!(
                 checks,
-                "    match pflow::clause({})? {{\n        Ok(true) => {{}}\n        Ok(false) => return Err({fail}),\n        Err(e) => {{\n            guard_error.get_or_insert(e);\n        }}\n    }}\n",
+                "    match pflow::clause({})? {{\n        Ok(true) => {{}}\n        Ok(false) => {on_false}\n        Err(e) => {{\n            guard_error.get_or_insert(({n}, e));\n        }}\n    }}\n",
                 gx.x(c)
             );
         }
-        b.push_str("\n    // Guard, one check per && clause; false wins over an error, as in CEL.\n");
+        let later = matches!(callback, Some((_, k)) if k + 1 < a.clauses.len());
+        if let Some((_, k)) = callback {
+            let _ = writeln!(
+                checks,
+                "    // The refusal if the receiver says no, read before the effect.\n    let refusal = if callback {{ fail({}).to_string() }} else {{ String::new() }};",
+                k + 1
+            );
+        }
+        b.push_str("\n    // Guard, one check per && clause, as CEL: false wins over an error,\n    // and the refusal is the first clause that does not hold (an earlier\n    // one with no value counts), as pflow's firing rule names it.\n");
         if st_needed(&checks) {
             b.push_str("    let st: &dyn Storage = deps.storage;\n");
         }
-        if checks.contains("guard_error") {
-            b.push_str("    let mut guard_error: Option<String> = None;\n");
+        b.push_str("    let mut guard_error: Option<(u32, String)> = None;\n");
+        if later {
+            b.push_str("    // A refusal after the callback clause, held until the receiver answers.\n    let mut deferred: Option<String> = None;\n");
         }
         b.push_str(&checks);
-        if checks.contains("guard_error") {
+        match callback {
+            Some((_, k)) if later => {
+                let _ = write!(
+                    b,
+                    "    if let Some((j, detail)) = guard_error {{\n        let e = ContractError::GuardError {{ action: {}.into(), detail }};\n        if callback && j > {} {{\n            deferred.get_or_insert(e.to_string());\n        }} else {{\n            return Err(e);\n        }}\n    }}\n",
+                    q(&a.id),
+                    k + 1
+                );
+            }
+            _ => {
+                let _ = write!(
+                    b,
+                    "    if let Some((_, detail)) = guard_error {{\n        return Err(ContractError::GuardError {{ action: {}.into(), detail }});\n    }}\n",
+                    q(&a.id)
+                );
+            }
+        }
+    }
+    let later = matches!(callback, Some((_, k)) if k + 1 < a.clauses.len());
+
+    // Further events (`emits`), read from the input marking.
+    for (j, e) in a.emits.iter().enumerate() {
+        let mut ev = format!("Event::new({})", q(&e.event));
+        for (name, x, ty) in &e.attrs {
             let _ = write!(
-                b,
-                "    if let Some(detail) = guard_error {{\n        return Err(ContractError::GuardError {{ action: {}.into(), detail }});\n    }}\n",
-                q(&a.id)
+                ev,
+                "\n            .add_attribute({}, {})",
+                q(name),
+                attr_of(&gx, x, *ty, &a.id)
             );
         }
+        let cond = match &e.when {
+            Some(w) => format!("pflow::value({}, {})?", gx.x(w), q(&a.id)),
+            None => "true".into(),
+        };
+        let st = if (ev.contains("(st") || cond.contains("(st")) && !b.contains("let st: &dyn Storage") {
+            "    let st: &dyn Storage = deps.storage;\n"
+        } else {
+            ""
+        };
+        let _ = write!(
+            b,
+            "\n    // Event `{}`{}, read before the effect.\n{st}    let emit_{j} = if {cond} {{\n        Some({ev})\n    }} else {{\n        None\n    }};\n",
+            e.event,
+            e.when
+                .as_ref()
+                .map(|w| format!(" when `{}`", guard::text(w)))
+                .unwrap_or_default(),
+        );
     }
 
     // Event attributes read from the input marking.
@@ -1841,8 +2138,16 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
     }
 
     // Effects.
+    let deferred = callback.is_some() && !a.effects.is_empty();
     if !a.effects.is_empty() {
         b.push_str("\n    // Arcs: inputs, then outputs.\n");
+    }
+    if deferred {
+        b.push_str("    // With a receiver contract to ask, a failing arc waits for its answer:\n    // the callback clause is part of the guard, which pflow checks first.\n    #[allow(clippy::redundant_closure_call)]\n    let effect = ");
+        if later {
+            b.push_str("if deferred.is_some() {\n        Ok(())\n    } else {\n        ");
+        }
+        b.push_str("(|| -> Result<(), ContractError> {\n");
     }
     for e in &a.effects {
         let _ = writeln!(b, "    // {}", effect_doc(e));
@@ -1938,6 +2243,17 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
         }
         b.push_str(&close);
     }
+    if deferred {
+        b.push_str("        Ok(())\n    })()");
+        if later {
+            b.push_str("\n    }");
+        }
+        let _ = write!(
+            b,
+            ";\n    let effect_error = match effect {{\n        Ok(()) => {},\n        Err(e) if callback => Some(e.to_string()),\n        Err(e) => return Err(e),\n    }};\n",
+            if later { "deferred" } else { "None" }
+        );
+    }
 
     // The event.
     let mut attrs = String::new();
@@ -1974,10 +2290,13 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
         .add_event(
             Event::new({qev})
                 .add_attribute("seq", seq.to_string()){attrs},
-        );
+        ){more};
 "#,
         qid = q(&a.id),
         qev = q(&a.event),
+        more = (0..a.emits.len())
+            .map(|j| format!("\n        .add_events(emit_{j}.map(|e| e.add_attribute(\"seq\", seq.to_string())))"))
+            .collect::<String>(),
     );
     match callback {
         None => b.push_str("    Ok(response)\n}\n"),
@@ -2010,10 +2329,12 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
         deps.storage,
         &Pending {{
             action: {qid}.into(),
-            clause: {k},
+            clause: {k1},
             expr: {qexpr}.into(),
             receiver: {r}.clone(),
             hook: {qhook}.into(),
+            refusal,
+            effect_error: {eff},
         }},
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -2028,6 +2349,14 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
 }}
 "#,
                 qid = q(&a.id),
+                eff = if deferred {
+                    "effect_error"
+                } else if later {
+                    "deferred"
+                } else {
+                    "None"
+                },
+                k1 = k + 1,
                 qexpr = q(&a.clause_texts[k]),
                 qhook = q(&hook.name),
                 variant = camel(&hook.name),
@@ -2160,6 +2489,75 @@ fn initial_code(ir: &Ir, s: &StateIr) -> Result<String, Error> {
     Ok(out)
 }
 
+/// An action with no clauses, bindings or effects: the context a view or
+/// the deployment reads expressions in.
+fn synthetic_action(id: &str, params: Vec<crate::ir::Param>) -> ActionIr {
+    ActionIr {
+        id: id.into(),
+        event: String::new(),
+        event_attrs: None,
+        guard: String::new(),
+        clauses: Vec::new(),
+        clause_texts: Vec::new(),
+        clause_errors: Vec::new(),
+        emits: Vec::new(),
+        params,
+        effects: Vec::new(),
+        access: crate::ir::Access::Anyone,
+        bindings: Vec::new(),
+    }
+}
+
+/// The function a declared view runs.
+fn view_fn(ir: &Ir, v: &crate::ir::ViewIr) -> String {
+    let va = synthetic_action(&v.name, v.params.clone());
+    let gx = Gx { ir, a: &va };
+    let mut body = String::new();
+    if let Some(r) = &v.require {
+        let fail = match &v.error {
+            Some(ce) => format!("{}.to_string()", error_ctor(&gx, ce, &v.name, 1)),
+            None => format!("{}.into()", q(&format!("{}: {}", v.name, v.require_text))),
+        };
+        let _ = write!(
+            body,
+            "    let st: &dyn Storage = deps.storage;\n    // require: {}\n    if !matches!(pflow::clause({}), Ok(Ok(true))) {{\n        return Err(StdError::msg({fail}));\n    }}\n",
+            v.require_text,
+            gx.x(r)
+        );
+    }
+    match &v.value {
+        crate::ir::ViewValue::Meta(m) => {
+            let _ = writeln!(body, "    {}.load(deps.storage)", meta_const(m));
+        }
+        crate::ir::ViewValue::Uri { base, id } => {
+            let _ = write!(
+                body,
+                "    let base = {}.load(deps.storage)?;\n    Ok(if base.is_empty() {{\n        String::new()\n    }} else {{\n        format!(\"{{base}}{{}}\", {})\n    }})\n",
+                meta_const(base),
+                snake(id)
+            );
+        }
+    }
+    let used = body.contains("deps.");
+    let params: String = v
+        .params
+        .iter()
+        .map(|p| {
+            let n = snake(&p.name);
+            let n = if uses(&body, &n) { n } else { format!("_{n}") };
+            format!(", {n}: {}", val_ty(ir, p.ty))
+        })
+        .collect();
+    format!(
+        "\n/// The view `{}`: {}.\nfn view_{}({}: Deps{params}) -> StdResult<{}> {{\n{body}}}\n",
+        v.name,
+        view_doc(v),
+        fname(&v.name),
+        if used { "deps" } else { "_deps" },
+        view_ty(&v.returns)
+    )
+}
+
 fn contract_rs(ir: &Ir) -> Result<String, Error> {
     let n = needs(ir);
     let mut b = String::new();
@@ -2186,6 +2584,32 @@ fn contract_rs(ir: &Ir) -> Result<String, Error> {
     for s in &ir.states {
         init.push_str(&initial_code(ir, s)?);
     }
+    for m in &ir.meta {
+        let _ = writeln!(
+            init,
+            "    {}.save(deps.storage, &msg.{})?;",
+            meta_const(&m.name),
+            snake(&m.name)
+        );
+    }
+    let deploy = synthetic_action("instantiate", Vec::new());
+    let gx0 = Gx { ir, a: &deploy };
+    let mut gev = String::new();
+    for e in &ir.genesis_events {
+        let mut ev = format!("Event::new({})", q(&e.event));
+        for (name, x, ty) in &e.attrs {
+            let _ = write!(
+                ev,
+                "\n            .add_attribute({}, {})",
+                q(name),
+                attr_of(&gx0, x, *ty, "instantiate")
+            );
+        }
+        let _ = write!(gev, "\n        .add_event({ev})");
+    }
+    if gev.contains("(st") {
+        init.push_str("    let st: &dyn Storage = deps.storage;\n");
+    }
     let mut_msg = if ir.genesis.iter().any(|g| g.ty == Scalar::Addr) {
         "mut msg"
     } else if init.contains("msg.") {
@@ -2208,7 +2632,7 @@ pub fn instantiate(
     SEQ.save(deps.storage, &0)?;
 {init}    Ok(Response::new()
         .add_attribute("action", "instantiate")
-        .add_attribute("pflow_cid", MODEL_CID))
+        .add_attribute("pflow_cid", MODEL_CID){gev})
 }}
 
 #[cfg_attr(not(feature = "library"), entry_point)]
@@ -2254,21 +2678,14 @@ pub fn reply(deps: DepsMut, _env: Env, msg: Reply) -> Result<Response, ContractE
         _ => false,
     };
     if !accepted {
-        return Err(refused(&p.action));
+        return Err(ContractError::Refused { text: p.refusal });
+    }
+    if let Some(text) = p.effect_error {
+        return Err(ContractError::Refused { text });
     }
     Ok(Response::new())
 }
 "#,
-        );
-        let mut arms = String::new();
-        for a in &ir.actions {
-            if let Some((_, k)) = a.callback() {
-                let _ = writeln!(arms, "        {} => {},", q(&a.id), clause_fail(a, k));
-            }
-        }
-        let _ = write!(
-            b,
-            "\n/// The error a transition reverts with when its receiver refuses: its\n/// callback clause is false.\nfn refused(action: &str) -> ContractError {{\n    match action {{\n{arms}        _ => unreachable!(\"no callback in {{action}}\"),\n    }}\n}}\n"
         );
         let _ = writeln!(
             b,
@@ -2329,7 +2746,35 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             fname(&s.id),
         );
     }
-    b.push_str("    }\n}\n\n/// Every state's non-zero entries.\nfn marking(deps: Deps) -> StdResult<MarkingResponse> {\n    let mut states = Vec::new();\n");
+    let mut view_fns = String::new();
+    for v in &ir.views {
+        let names: Vec<String> = v.params.iter().map(|p| snake(&p.name)).collect();
+        let _ = writeln!(
+            b,
+            "        QueryMsg::{} {{ {} }} => to_json_binary(&view_{}(deps{})?),",
+            camel(&v.name),
+            names.join(", "),
+            fname(&v.name),
+            names.iter().map(|n| format!(", {n}")).collect::<String>()
+        );
+        view_fns.push_str(&view_fn(ir, v));
+    }
+    if !ir.interfaces.is_empty() {
+        b.push_str("        QueryMsg::SupportsInterface { interface_id } => {\n            to_json_binary(&INTERFACES.contains(&interface_id.to_ascii_lowercase().as_str()))\n        }\n");
+        let list: Vec<String> = ir
+            .interfaces
+            .iter()
+            .map(|(n, id)| format!("    {}, // {n}\n", q(id)))
+            .collect();
+        let _ = write!(
+            view_fns,
+            "\n/// The ERC-165 interface ids `SupportsInterface` reports.\nconst INTERFACES: &[&str] = &[\n{}];\n",
+            list.concat()
+        );
+    }
+    b.push_str("    }\n}\n");
+    b.push_str(&view_fns);
+    b.push_str("\n/// Every state's non-zero entries.\nfn marking(deps: Deps) -> StdResult<MarkingResponse> {\n    let mut states = Vec::new();\n");
     for s in &ir.states {
         let c = konst(&s.id);
         let keys = s.ty.keys();
@@ -2385,6 +2830,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         "Order",
         "Reply",
         "Response",
+        "StdError",
         "StdResult",
         "Storage",
         "SubMsg",
@@ -2413,6 +2859,9 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         "Pending".into(),
         "uint_key".into(),
     ];
+    for m in &ir.meta {
+        state_names.push(meta_const(&m.name));
+    }
     for s in &ir.states {
         let f = fname(&s.id);
         state_names.push(konst(&s.id));
@@ -2423,7 +2872,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     let state_refs: Vec<&str> = state_names.iter().map(|s| s.as_str()).collect();
     let mut crate_uses = String::new();
     for m in ["permit", "verifier"] {
-        if b.contains(&format!("{m}::valid(")) {
+        if b.contains(&format!("{m}::valid(")) || b.contains(&format!("{m}::signer(")) {
             let _ = writeln!(crate_uses, "use crate::{m};");
         }
     }

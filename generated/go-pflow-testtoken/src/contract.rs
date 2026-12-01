@@ -80,29 +80,38 @@ pub fn execute_transfer(
     let to = pflow::valid_addr(deps.api, "to", to)?;
     pflow::check_int("amount", amount)?;
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    let mut guard_error: Option<String> = None;
-    // 0: balances[from] >= amount
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("transfer", 1, "balances[from] >= amount"),
+            2 => guard_failed("transfer", 2, "to != address(0)"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: balances[from] >= amount
     match pflow::clause(pflow::ge(
         read_balances(st, Ok(from.clone())),
         pflow::int_of(amount),
     ))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("transfer", 0, "balances[from] >= amount")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    // 1: to != address(0)
+    // 2: to != address(0)
     match pflow::clause(pflow::ne(Ok(to.clone()), Ok(String::new())))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("transfer", 1, "to != address(0)")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((2, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "transfer".into(),
             detail,
@@ -195,46 +204,50 @@ pub fn execute_transfer_from(
     let to = pflow::valid_addr(deps.api, "to", to)?;
     pflow::check_int("amount", amount)?;
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    let mut guard_error: Option<String> = None;
-    // 0: balances[from] >= amount
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("transferFrom", 1, "balances[from] >= amount"),
+            2 => guard_failed("transferFrom", 2, "allowances[from][caller] >= amount"),
+            3 => guard_failed("transferFrom", 3, "to != address(0)"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: balances[from] >= amount
     match pflow::clause(pflow::ge(
         read_balances(st, Ok(from.clone())),
         pflow::int_of(amount),
     ))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("transferFrom", 0, "balances[from] >= amount")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    // 1: allowances[from][caller] >= amount
+    // 2: allowances[from][caller] >= amount
     match pflow::clause(pflow::ge(
         read_allowances(st, Ok(from.clone()), Ok(caller.clone())),
         pflow::int_of(amount),
     ))? {
         Ok(true) => {}
-        Ok(false) => {
-            return Err(guard_failed(
-                "transferFrom",
-                1,
-                "allowances[from][caller] >= amount",
-            ))
-        }
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((2, e));
         }
     }
-    // 2: to != address(0)
+    // 3: to != address(0)
     match pflow::clause(pflow::ne(Ok(to.clone()), Ok(String::new())))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("transferFrom", 2, "to != address(0)")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(3, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((3, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "transferFrom".into(),
             detail,
@@ -319,21 +332,29 @@ pub fn execute_burn(
     let from = pflow::valid_addr(deps.api, "from", from)?;
     pflow::check_int("amount", amount)?;
 
-    // Guard, one check per && clause; false wins over an error, as in CEL.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    let mut guard_error: Option<String> = None;
-    // 0: balances[from] >= amount
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("burn", 1, "balances[from] >= amount"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: balances[from] >= amount
     match pflow::clause(pflow::ge(
         read_balances(st, Ok(from.clone())),
         pflow::int_of(amount),
     ))? {
         Ok(true) => {}
-        Ok(false) => return Err(guard_failed("burn", 0, "balances[from] >= amount")),
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
         Err(e) => {
-            guard_error.get_or_insert(e);
+            guard_error.get_or_insert((1, e));
         }
     }
-    if let Some(detail) = guard_error {
+    if let Some((_, detail)) = guard_error {
         return Err(ContractError::GuardError {
             action: "burn".into(),
             detail,

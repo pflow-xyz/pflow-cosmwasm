@@ -17,20 +17,24 @@
 
 use std::collections::BTreeMap;
 
-use pflow_cosmwasm::ir::{self, EventSrc, Ir, Operand};
+use pflow_cosmwasm::ir::{self, EmitIr, EventSrc, Ir, Operand, ViewValue};
 use pflow_cosmwasm::types::Scalar;
 use pflow_cosmwasm::Schema;
 use pflow_tokenmodel::standards::walk::{self, Rng};
+use pflow_tokenmodel::firing::eval::{eval_guard, eval_value};
+use pflow_tokenmodel::firing::{Bindings, Marking};
 use pflow_tokenmodel::Runtime;
 use serde_json::{json, Value};
 
 use crate::addr::Addrs;
 use crate::bridge::{self, marking_of, prepare, Mode, Tx};
 use crate::chain::{Chain, Deploy, Event};
-use crate::verdict::{agrees, refusal};
+use crate::verdict::{agrees, refusal, unsendable};
 
 /// Seeds every check runs; each a fresh contract and Runtime.
 pub const SEEDS: [u64; 3] = [1, 2, 3];
+/// The most seeds a focused walk takes to fire its transition.
+pub const MAX_SEEDS: u64 = 12;
 /// Block times a step draws when its transition names no `now`.
 pub const TIMES: [u64; 5] = [1, 5, 50, 1_000, 100_000];
 
@@ -94,6 +98,32 @@ pub fn walk_receiver(ir: &Ir, addrs: &mut Addrs) -> Option<String> {
     calls.then(|| addrs.to_chain(walk::C))
 }
 
+/// A struct value as pflow writes it: every field, by its schema name, at
+/// its type (`uint256` a number, an address `0x`), a missing one zero.
+fn struct_value(ir: &Ir, i: usize, v: &Value, addrs: &Addrs) -> Value {
+    let mut out = serde_json::Map::new();
+    for (f, ft) in &ir.types[i].fields {
+        let x = v.get(f).or_else(|| v.get(pflow_cosmwasm::snake(f)));
+        let x = match (ft, x) {
+            (Scalar::Uint, Some(Value::String(s))) => json!(s.parse::<i64>().unwrap_or(-1)),
+            (Scalar::Uint, Some(x)) => x.clone(),
+            (Scalar::Uint, None) => json!(0),
+            (Scalar::Bool, Some(x)) => x.clone(),
+            (Scalar::Bool, None) => json!(false),
+            (Scalar::Addr, Some(Value::String(s))) => json!(if crate::addr::is_hex_addr(s) {
+                s.to_ascii_lowercase()
+            } else {
+                addrs.to_hex(s)
+            }),
+            (Scalar::Addr, _) => json!(crate::addr::ZERO),
+            (_, Some(x)) => x.clone(),
+            (_, None) => Value::Null,
+        };
+        out.insert(f.clone(), x);
+    }
+    Value::Object(out)
+}
+
 fn attr_text(v: &Value, t: Option<Scalar>, addrs: &mut Addrs) -> String {
     match (t, v) {
         (Some(Scalar::Uints), Value::Array(a)) => a
@@ -114,8 +144,11 @@ fn attr_text(v: &Value, t: Option<Scalar>, addrs: &mut Addrs) -> String {
 }
 
 /// Checks the transition's event against the firing.
+#[allow(clippy::too_many_arguments)]
 fn check_event(
     ir: &Ir,
+    schema: &Schema,
+    before: &Marking,
     action: &str,
     tx: &Tx,
     seq: u64,
@@ -158,8 +191,170 @@ fn check_event(
         }
     };
     for (k, v) in want {
-        if get(&k).as_deref() != Some(v.as_str()) {
-            return Err(format!("{ty}: {k} = {:?}, want {v:?}", get(&k)));
+        let got = get(&k);
+        // A struct attribute is the contract's JSON: compared as values.
+        let st = a.params.iter().find(|p| p.name == k).and_then(|p| match p.ty {
+            Scalar::Struct(i) => Some(i),
+            _ => None,
+        });
+        if let (Some(i), Some(g)) = (st, &got) {
+            let gv: Value = serde_json::from_str(g).unwrap_or(Value::Null);
+            let wv: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
+            if struct_value(ir, i, &gv, addrs) == struct_value(ir, i, &wv, addrs) {
+                continue;
+            }
+        }
+        if got.as_deref() != Some(v.as_str()) {
+            return Err(format!("{ty}: {k} = {got:?}, want {v:?}"));
+        }
+    }
+    let mut bindings = tx.bindings.clone();
+    bindings
+        .entry("caller".to_string())
+        .or_insert_with(|| Value::String(addrs.to_hex(&tx.sender)));
+    for e in &a.emits {
+        check_emit(schema, before, &bindings, e, events, Some(seq), addrs)?;
+    }
+    Ok(())
+}
+
+/// An emission's attribute as the contract renders it.
+fn rendered(v: &Value, addrs: &mut Addrs) -> String {
+    match v {
+        Value::String(s) if crate::addr::is_hex_addr(s) => addrs.to_chain(s),
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// `e` was emitted, with its attributes, iff its condition holds over the
+/// input marking and the bindings (pflow's evaluator decides both).
+pub fn check_emit(
+    schema: &Schema,
+    m: &Marking,
+    b: &Bindings,
+    e: &EmitIr,
+    events: &[Event],
+    seq: Option<u64>,
+    addrs: &mut Addrs,
+) -> Result<(), String> {
+    let ty = format!("wasm-{}", e.event);
+    let found = events.iter().find(|(t, _)| *t == ty);
+    let due = match &e.when {
+        Some(w) => eval_guard(w, schema, m, b)?,
+        None => true,
+    };
+    let Some((_, attrs)) = found else {
+        return if due {
+            Err(format!("no {ty} event in {events:?}"))
+        } else {
+            Ok(())
+        };
+    };
+    if !due {
+        return Err(format!("{ty} emitted, but its condition does not hold"));
+    }
+    let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    if let Some(seq) = seq {
+        if get("seq") != Some(seq.to_string()) {
+            return Err(format!("{ty}: seq {:?}, want {seq}", get("seq")));
+        }
+    }
+    for (name, x, _) in &e.attrs {
+        let want = rendered(&eval_value(x, schema, m, b)?, addrs);
+        if get(name).as_deref() != Some(want.as_str()) {
+            return Err(format!("{ty}: {name} = {:?}, want {want:?}", get(name)));
+        }
+    }
+    Ok(())
+}
+
+/// The deployment's events, the declared views over the marking `m`, and
+/// `supportsInterface`.
+pub fn check_deployment<C: Chain>(
+    ir: &Ir,
+    schema: &Schema,
+    chain: &mut C,
+    m: &Marking,
+    addrs: &mut Addrs,
+    genesis: bool,
+) -> Result<(), String> {
+    if genesis {
+        let ev = chain.genesis_events();
+        for e in &ir.genesis_events {
+            check_emit(schema, m, &Bindings::new(), e, &ev, None, addrs)?;
+        }
+    }
+    let args = walk::genesis_args();
+    for v in &ir.views {
+        // A view with a uint parameter is asked at a few ids and every
+        // integer key the marking holds.
+        let mut ids: Vec<i64> = vec![0, 1, 7];
+        for st in m.values() {
+            if let Some(o) = st.as_object() {
+                ids.extend(o.keys().filter_map(|k| k.parse::<i64>().ok()));
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let calls: Vec<Option<i64>> = if v.params.is_empty() {
+            vec![None]
+        } else {
+            ids.into_iter().map(Some).collect()
+        };
+        for id in calls {
+            let mut b = Bindings::new();
+            let mut q = serde_json::Map::new();
+            if let (Some(id), Some(p)) = (id, v.params.first()) {
+                b.insert(p.name.clone(), json!(id));
+                q.insert(pflow_cosmwasm::snake(&p.name), json!(id.to_string()));
+            }
+            let msg = json!({ pflow_cosmwasm::snake(&v.name).trim_end_matches('_'): q });
+            let got = chain.try_query(&msg);
+            let ok = match &v.require {
+                Some(r) => eval_guard(r, schema, m, &b).unwrap_or(false),
+                None => true,
+            };
+            match (ok, got) {
+                (false, Err(text)) => {
+                    let want = v.error.as_ref().map(|e| e.error.as_str()).unwrap_or("");
+                    if !text.contains(want) {
+                        return Err(format!("view {msg}: refused with {text}, want {want}"));
+                    }
+                }
+                (false, Ok(x)) => return Err(format!("view {msg}: {x}, want a refusal")),
+                (true, Err(e)) => return Err(format!("view {msg}: {e}")),
+                (true, Ok(x)) => {
+                    let meta = |n: &str| args.get(n).cloned().unwrap_or(Value::Null);
+                    let want = match &v.value {
+                        ViewValue::Meta(n) => meta(n),
+                        ViewValue::Uri { base, .. } => match meta(base) {
+                            Value::String(s) if s.is_empty() => json!(""),
+                            Value::String(s) => json!(format!("{s}{}", id.unwrap_or(0))),
+                            other => return Err(format!("view {msg}: base {other}")),
+                        },
+                    };
+                    if x != want {
+                        return Err(format!("view {msg}: {x}, want {want}"));
+                    }
+                }
+            }
+        }
+    }
+    if !ir.interfaces.is_empty() {
+        for (name, id) in &ir.interfaces {
+            for i in [id.clone(), id.to_ascii_uppercase().replacen("0X", "0x", 1)] {
+                let x = chain.query(&json!({"supports_interface": {"interface_id": i}}));
+                if x != json!(true) {
+                    return Err(format!("supportsInterface({i}) ({name}) = {x}"));
+                }
+            }
+        }
+        for other in ["0xffffffff", "0x00000000", "0x12345678"] {
+            let x = chain.query(&json!({"supports_interface": {"interface_id": other}}));
+            if x != json!(false) {
+                return Err(format!("supportsInterface({other}) = {x}"));
+            }
         }
     }
     Ok(())
@@ -195,6 +390,10 @@ fn walk_once<C: Chain>(
         rt.marking_json(),
         "{name}: the deployed contract's marking is not the initial marking"
     );
+    let genesis_marking = rt.marking_json();
+    if let Err(e) = check_deployment(ir, &rt.schema, &mut chain, &genesis_marking, &mut addrs, true) {
+        panic!("{name}: deployment: {e}");
+    }
     let actions: Vec<String> = ir.actions.iter().map(|a| a.id.clone()).collect();
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut seq = 0u64;
@@ -203,8 +402,10 @@ fn walk_once<C: Chain>(
         if t.starts_with("renounce") && !rng.chance(10) {
             t = rng.pick(&actions).clone();
         }
+        // A focused walk first builds up state (tokens minted, accounts
+        // funded) with unfocused steps, then fires `focus` half the time.
         if let Some(f) = focus {
-            if rng.chance(50) {
+            if step >= steps / 2 && rng.chance(50) {
                 t = f.to_string();
             }
         }
@@ -239,12 +440,24 @@ fn walk_once<C: Chain>(
             (Ok(()), Ok(events)) => {
                 seq += 1;
                 tally.fired += 1;
-                if let Err(e) = check_event(ir, &t, &tx, seq, events, &mut addrs) {
+                if let Err(e) = check_event(ir, &rt.schema, &before, &t, &tx, seq, events, &mut addrs) {
                     panic!("{}\n  event: {e}", ctx());
                 }
             }
+            (Err(_), Err(text)) if unsendable(&tx.msg, text) => {
+                *tally.refused.entry("not_a_call".into()).or_default() += 1;
+            }
             (Err(v), Err(text)) => {
                 let r = refusal(text);
+                if r.oz.clone().unwrap_or_default() != v.error {
+                    panic!(
+                        "{}\n  pflow refuses: {v} with error {:?}\n  contract refuses with {:?}: {}",
+                        ctx(),
+                        v.error,
+                        r.oz,
+                        text.lines().last().unwrap_or_default()
+                    );
+                }
                 if !agrees(&r, v.kind.as_str(), &v.at) {
                     panic!(
                         "{}\n  pflow refuses: {v}\n  contract refuses: {} at {:?}: {}",
@@ -280,6 +493,10 @@ fn walk_once<C: Chain>(
         }
         report.steps += 1;
     }
+    let end = rt.marking_json();
+    if let Err(e) = check_deployment(ir, &rt.schema, &mut chain, &end, &mut addrs, false) {
+        panic!("{name} seed {seed}: after the walk: {e}");
+    }
 }
 
 /// Walks `schema` (JSON) on contracts `make` deploys: three seeded walks
@@ -298,7 +515,7 @@ pub fn check_with<C: Chain>(
     };
     let steps = match focus {
         None => (25 * ir.actions.len()).max(250),
-        Some(_) => 120,
+        Some(_) => 2 * (12 * ir.actions.len()).max(120),
     };
     let mut report = Report {
         name: name.clone(),
@@ -306,6 +523,16 @@ pub fn check_with<C: Chain>(
     };
     for seed in SEEDS {
         walk_once(&name, &schema, &ir, make, seed, steps, focus, &mut report);
+    }
+    // A focused transition that needs a long build-up (a vesting token in
+    // a large composite) gets more seeds, until it fires.
+    if let Some(f) = focus {
+        for seed in SEEDS.len() as u64 + 1..=MAX_SEEDS {
+            if report.per_action.get(f).is_some_and(|t| t.fired > 0) {
+                break;
+            }
+            walk_once(&name, &schema, &ir, make, seed, steps, focus, &mut report);
+        }
     }
     if let Some(f) = focus {
         report.per_action.retain(|a, _| a == f);

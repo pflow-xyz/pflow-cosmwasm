@@ -38,7 +38,14 @@ pub trait Chain {
         time: u64,
         receiver_accepts: Option<bool>,
     ) -> Result<Vec<Event>, String>;
-    fn query(&mut self, msg: &Value) -> Value;
+    fn query(&mut self, msg: &Value) -> Value {
+        self.try_query(msg)
+            .unwrap_or_else(|e| panic!("query {msg}: {e}"))
+    }
+    /// A query that may fail (a view's `require`): `Err` is the error text.
+    fn try_query(&mut self, msg: &Value) -> Result<Value, String>;
+    /// The events the deployment emitted.
+    fn genesis_events(&self) -> Vec<Event>;
     /// Writes raw entries into the contract's storage.
     fn write_storage(&mut self, kv: &[(Vec<u8>, Vec<u8>)]);
 }
@@ -130,6 +137,23 @@ pub struct MultiTest {
     pub app: App,
     pub addr: Addr,
     pub receiver: Option<Addr>,
+    pub genesis: Vec<Event>,
+}
+
+/// cw-multi-test's events as `(type, attributes)`.
+pub fn events_of(events: &[cosmwasm_std::Event]) -> Vec<Event> {
+    events
+        .iter()
+        .map(|e| {
+            (
+                e.ty.clone(),
+                e.attributes
+                    .iter()
+                    .map(|a| (a.key.clone(), a.value.clone()))
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 impl MultiTest {
@@ -140,10 +164,21 @@ impl MultiTest {
         let mut app = AppBuilder::default().with_wasm(wasm).build(|_, _, _| {});
         let code_id = app.store_code(code);
         let deployer = Addr::unchecked(MockApi::default().addr_make("deployer"));
-        let addr = app
-            .instantiate_contract(code_id, deployer.clone(), &d.init, &[], "pflow", None)
+        let r = app
+            .execute(
+                deployer.clone(),
+                cosmwasm_std::WasmMsg::Instantiate {
+                    admin: None,
+                    code_id,
+                    msg: cosmwasm_std::to_json_binary(&d.init).expect("json"),
+                    funds: vec![],
+                    label: "pflow".into(),
+                }
+                .into(),
+            )
             .unwrap_or_else(|e| panic!("instantiate {}: {e:#}", d.init));
-        assert_eq!(addr.as_str(), contract_addr());
+        let genesis = events_of(&r.events);
+        let addr = Addr::unchecked(contract_addr());
         let receiver = d.receiver.as_ref().map(|r| {
             let rc = app.store_code(receiver_code());
             let a = app
@@ -156,6 +191,7 @@ impl MultiTest {
             app,
             addr,
             receiver,
+            genesis,
         }
     }
 }
@@ -190,28 +226,20 @@ impl Chain for MultiTest {
             .app
             .execute_contract(Addr::unchecked(sender), self.addr.clone(), msg, &[])
         {
-            Ok(r) => Ok(r
-                .events
-                .iter()
-                .map(|e| {
-                    (
-                        e.ty.clone(),
-                        e.attributes
-                            .iter()
-                            .map(|a| (a.key.clone(), a.value.clone()))
-                            .collect(),
-                    )
-                })
-                .collect()),
+            Ok(r) => Ok(events_of(&r.events)),
             Err(e) => Err(format!("{e:#}")),
         }
     }
 
-    fn query(&mut self, msg: &Value) -> Value {
+    fn try_query(&mut self, msg: &Value) -> Result<Value, String> {
         self.app
             .wrap()
             .query_wasm_smart(&self.addr, msg)
-            .unwrap_or_else(|e| panic!("query {msg}: {e}"))
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    fn genesis_events(&self) -> Vec<Event> {
+        self.genesis.clone()
     }
 
     fn write_storage(&mut self, kv: &[(Vec<u8>, Vec<u8>)]) {

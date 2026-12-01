@@ -47,9 +47,9 @@
       "guard": "!hasRole(role, account)",
       "event_id": "RoleGranted",
       "event_bindings": {
+        "account": "account",
         "role": "role",
-        "sender": "caller",
-        "account": "account"
+        "sender": "caller"
       },
       "access": "onlyRole(getRoleAdmin(role))"
     },
@@ -58,9 +58,9 @@
       "guard": "hasRole(role, account)",
       "event_id": "RoleRevoked",
       "event_bindings": {
-        "sender": "caller",
+        "account": "account",
         "role": "role",
-        "account": "account"
+        "sender": "caller"
       },
       "access": "onlyRole(getRoleAdmin(role))"
     },
@@ -69,24 +69,63 @@
       "guard": "callerConfirmation == caller && hasRole(role, callerConfirmation)",
       "event_id": "RoleRevoked",
       "event_bindings": {
-        "sender": "caller",
         "account": "callerConfirmation",
-        "role": "role"
-      }
+        "role": "role",
+        "sender": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "AccessControlBadConfirmation"
+        }
+      ]
     },
     {
       "id": "transferFrom",
-      "guard": "from != address(0) && to != address(0) && owners[tokenId] == from && (caller == from || tokenApprovals[tokenId] == caller || operatorApprovals[from][caller])",
+      "guard": "to != address(0) && owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from",
       "event_id": "Transfer",
       "event_bindings": {
+        "from": "from",
         "to": "to",
-        "tokenId": "tokenId",
-        "from": "from"
-      }
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "owners[tokenId]"
+          ]
+        }
+      ]
     },
     {
       "id": "safeTransferFrom",
-      "guard": "from != address(0) && to != address(0) && owners[tokenId] == from && (caller == from || tokenApprovals[tokenId] == caller || operatorApprovals[from][caller]) && receiverAccepted",
+      "guard": "to != address(0) && owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from && receiverAccepted",
       "event_id": "Transfer",
       "event_bindings": {
         "from": "from",
@@ -100,6 +139,46 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, from, tokenId, data) == IERC721Receiver.onERC721Received.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "owners[tokenId]"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
@@ -107,29 +186,54 @@
       "guard": "owners[tokenId] != address(0) && (owners[tokenId] == caller || operatorApprovals[owners[tokenId]][caller])",
       "event_id": "Approval",
       "event_bindings": {
+        "approved": "to",
         "owner": "owners[tokenId]",
-        "tokenId": "tokenId",
-        "approved": "to"
-      }
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InvalidApprover",
+          "args": [
+            "caller"
+          ]
+        }
+      ]
     },
     {
       "id": "setApprovalForAll",
       "guard": "operator != address(0)",
       "event_id": "ApprovalForAll",
       "event_bindings": {
-        "operator": "operator",
         "approved": "approved",
+        "operator": "operator",
         "owner": "caller"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidOperator",
+          "args": [
+            "operator"
+          ]
+        }
+      ]
     },
     {
       "id": "safeMint",
       "guard": "to != address(0) && owners[tokenId] == address(0) && receiverAccepted",
       "event_id": "Transfer",
       "event_bindings": {
-        "tokenId": "tokenId",
+        "from": "address(0)",
         "to": "to",
-        "from": "address(0)"
+        "tokenId": "tokenId"
       },
       "access": "onlyRole(MINTER_ROLE)",
       "bindings": [
@@ -139,17 +243,57 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, address(0), tokenId, \"\") == IERC721Receiver.onERC721Received.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InvalidSender",
+          "args": [
+            "address(0)"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
       "id": "burn",
-      "guard": "from != address(0) && owners[tokenId] == from && (caller == from || tokenApprovals[tokenId] == caller || operatorApprovals[from][caller])",
+      "guard": "owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from",
       "event_id": "Transfer",
       "event_bindings": {
-        "tokenId": "tokenId",
         "from": "from",
-        "to": "address(0)"
-      }
+        "to": "address(0)",
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        }
+      ]
     }
   ],
   "arcs": [
@@ -593,6 +737,77 @@
     {
       "name": "minter",
       "type": "address"
+    },
+    {
+      "name": "name",
+      "type": "string"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "baseURI",
+      "type": "string"
+    }
+  ],
+  "genesis_events": [
+    {
+      "event": "RoleAdminChanged",
+      "bindings": {
+        "newAdminRole": "DEFAULT_ADMIN_ROLE",
+        "previousAdminRole": "DEFAULT_ADMIN_ROLE",
+        "role": "MINTER_ROLE"
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "name",
+      "returns": "string",
+      "value": "$name"
+    },
+    {
+      "name": "symbol",
+      "returns": "string",
+      "value": "$symbol"
+    },
+    {
+      "name": "tokenURI",
+      "params": [
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ],
+      "returns": "string",
+      "value": "concat($baseURI, tokenId)",
+      "require": "owners[tokenId] != address(0)",
+      "error": {
+        "clause": 1,
+        "error": "ERC721NonexistentToken",
+        "args": [
+          "tokenId"
+        ]
+      }
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IAccessControl",
+      "id": "0x7965db0b"
+    },
+    {
+      "name": "IERC721",
+      "id": "0x80ac58cd"
+    },
+    {
+      "name": "IERC721Metadata",
+      "id": "0x5b5e139f"
     }
   ]
 }

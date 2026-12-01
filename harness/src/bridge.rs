@@ -323,15 +323,20 @@ pub fn prepare(
                 deadline,
                 nonces,
             } => {
-                let want = b.get(name).and_then(Value::as_bool);
+                // The signer binding is an address: the account whose key
+                // signs. A firing that names none, or address(0), sends a
+                // signature that recovers to no one.
+                let want = b
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .map(str::to_ascii_lowercase);
                 if mode == Mode::Vector && want.is_none() {
                     // No signature in the message: missing_binding.
                     continue;
                 }
                 let owner_hex = hex(owner);
                 let owner_acct = addrs.to_chain(&owner_hex);
-                let spender_hex = hex(spender);
-                let spender_acct = addrs.to_chain(&spender_hex);
+                let spender_acct = addrs.to_chain(&hex(spender));
                 let num = |p: &str| b.get(p).and_then(as_u128).unwrap_or(0);
                 let nonce = u128::try_from(int_at(m, nonces, &[&owner_hex]).max(0)).unwrap_or(0);
                 let digest = evidence::permit_digest(
@@ -344,22 +349,20 @@ pub fn prepare(
                     nonce,
                     num(deadline),
                 );
-                let can_sign = owner_hex != ZERO && is_hex_addr(&owner_hex);
-                let valid = want.unwrap_or(true) && can_sign;
-                let signer = if valid {
-                    owner_hex.clone()
+                let signer = want
+                    .filter(|s| is_hex_addr(s))
+                    .unwrap_or_else(|| ZERO.to_string());
+                let (pubkey, sig) = if signer == ZERO {
+                    (vec![0u8; 33], vec![0u8; 64])
                 } else {
-                    "0x000000000000000000000000000000000000bad1".to_string()
+                    (
+                        crate::addr::pubkey_of(&signer),
+                        evidence::sign(&signer, &digest),
+                    )
                 };
-                fields.insert(
-                    "pubkey".into(),
-                    json!(Binary::from(crate::addr::pubkey_of(&signer)).to_base64()),
-                );
-                fields.insert(
-                    "signature".into(),
-                    json!(Binary::from(evidence::sign(&signer, &digest)).to_base64()),
-                );
-                set(name, json!(valid), &mut bindings, &mut notes);
+                fields.insert("pubkey".into(), json!(Binary::from(pubkey).to_base64()));
+                fields.insert("signature".into(), json!(Binary::from(sig).to_base64()));
+                set(name, json!(signer), &mut bindings, &mut notes);
             }
             Source::Verifier { inputs } => {
                 let want = b.get(name).and_then(Value::as_bool);
@@ -593,7 +596,7 @@ pub fn storage_of(
 /// but the last length-prefixed, the last raw.
 fn map_key(ns: &str, keys: &[Vec<u8>]) -> Vec<u8> {
     let mut out = Vec::new();
-    let mut push_len = |out: &mut Vec<u8>, b: &[u8]| {
+    let push_len = |out: &mut Vec<u8>, b: &[u8]| {
         out.extend_from_slice(&(b.len() as u16).to_be_bytes());
         out.extend_from_slice(b);
     };
@@ -619,6 +622,11 @@ pub fn instantiate_msg(ir: &Ir, args: &BTreeMap<String, Value>, addrs: &mut Addr
     for g in &ir.genesis {
         if let Some(v) = args.get(&g.name) {
             o.insert(snake(&g.name), field(ir, Some(g.ty), v, addrs));
+        }
+    }
+    for m in &ir.meta {
+        if let Some(v) = args.get(&m.name) {
+            o.insert(snake(&m.name), v.clone());
         }
     }
     Value::Object(o)

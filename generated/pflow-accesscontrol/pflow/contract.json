@@ -3,7 +3,7 @@
   "generator": "pflow-cosmwasm 0.1.0",
   "lib": "pflow_accesscontrol",
   "model": {
-    "cid": "cid:dc766a725955866d929215f32e0559a57bdd557add57855b6d3e8c547bafc1c3",
+    "cid": "cid:d00416938ce23c21e5b5f6938db8c3cf3cf9ef0049c9aaa5cd3c6bec795d39cf",
     "name": "AccessControl",
     "version": "1.0.0"
   },

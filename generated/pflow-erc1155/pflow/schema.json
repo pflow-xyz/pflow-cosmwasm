@@ -42,8 +42,8 @@
       "guard": "!hasRole(role, account)",
       "event_id": "RoleGranted",
       "event_bindings": {
-        "role": "role",
         "account": "account",
+        "role": "role",
         "sender": "caller"
       },
       "access": "onlyRole(getRoleAdmin(role))"
@@ -53,8 +53,8 @@
       "guard": "hasRole(role, account)",
       "event_id": "RoleRevoked",
       "event_bindings": {
-        "role": "role",
         "account": "account",
+        "role": "role",
         "sender": "caller"
       },
       "access": "onlyRole(getRoleAdmin(role))"
@@ -65,19 +65,25 @@
       "event_id": "RoleRevoked",
       "event_bindings": {
         "account": "callerConfirmation",
-        "sender": "caller",
-        "role": "role"
-      }
+        "role": "role",
+        "sender": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "AccessControlBadConfirmation"
+        }
+      ]
     },
     {
       "id": "safeTransferFrom",
-      "guard": "from != address(0) && to != address(0) && (caller == from || operatorApprovals[from][caller]) && balances[id][from] >= value && receiverAccepted",
+      "guard": "(caller == from || operatorApprovals[from][caller]) && to != address(0) && from != address(0) && balances[id][from] >= value && receiverAccepted",
       "event_id": "TransferSingle",
       "event_bindings": {
-        "operator": "caller",
-        "to": "to",
         "from": "from",
         "id": "id",
+        "operator": "caller",
+        "to": "to",
         "value": "value"
       },
       "bindings": [
@@ -87,18 +93,59 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155MissingApprovalForAll",
+          "args": [
+            "caller",
+            "from"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InvalidSender",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC1155InsufficientBalance",
+          "args": [
+            "from",
+            "balances[id][from]",
+            "value",
+            "id"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
       "id": "safeBatchTransferFrom",
-      "guard": "from != address(0) && to != address(0) && (caller == from || operatorApprovals[from][caller]) && len(ids) == len(values) && receiverAccepted",
+      "guard": "(caller == from || operatorApprovals[from][caller]) && to != address(0) && from != address(0) && len(ids) == len(values) && receiverAccepted",
       "event_id": "TransferBatch",
       "event_bindings": {
         "from": "from",
-        "values": "values",
         "ids": "ids",
+        "operator": "caller",
         "to": "to",
-        "operator": "caller"
+        "values": "values"
       },
       "bindings": [
         {
@@ -106,6 +153,45 @@
           "type": "bool",
           "source": "callback",
           "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155MissingApprovalForAll",
+          "args": [
+            "caller",
+            "from"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InvalidSender",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC1155InvalidArrayLength",
+          "args": [
+            "len(ids)",
+            "len(values)"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
         }
       ]
     },
@@ -114,20 +200,29 @@
       "guard": "operator != address(0)",
       "event_id": "ApprovalForAll",
       "event_bindings": {
-        "approved": "approved",
         "account": "caller",
+        "approved": "approved",
         "operator": "operator"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155InvalidOperator",
+          "args": [
+            "operator"
+          ]
+        }
+      ]
     },
     {
       "id": "mint",
       "guard": "to != address(0) && receiverAccepted",
       "event_id": "TransferSingle",
       "event_bindings": {
-        "operator": "caller",
         "from": "address(0)",
-        "to": "to",
         "id": "id",
+        "operator": "caller",
+        "to": "to",
         "value": "value"
       },
       "access": "onlyRole(MINTER_ROLE)",
@@ -138,6 +233,22 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
@@ -145,9 +256,9 @@
       "guard": "to != address(0) && len(ids) == len(values) && receiverAccepted",
       "event_id": "TransferBatch",
       "event_bindings": {
+        "from": "address(0)",
         "ids": "ids",
         "operator": "caller",
-        "from": "address(0)",
         "to": "to",
         "values": "values"
       },
@@ -159,31 +270,107 @@
           "source": "callback",
           "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector"
         }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidArrayLength",
+          "args": [
+            "len(ids)",
+            "len(values)"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
       ]
     },
     {
       "id": "burn",
-      "guard": "account != address(0) && (caller == account || operatorApprovals[account][caller]) && balances[id][account] >= value",
+      "guard": "(caller == account || operatorApprovals[account][caller]) && account != address(0) && balances[id][account] >= value",
       "event_id": "TransferSingle",
       "event_bindings": {
-        "operator": "caller",
-        "value": "value",
-        "id": "id",
         "from": "account",
-        "to": "address(0)"
-      }
+        "id": "id",
+        "operator": "caller",
+        "to": "address(0)",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155MissingApprovalForAll",
+          "args": [
+            "caller",
+            "account"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidSender",
+          "args": [
+            "account"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InsufficientBalance",
+          "args": [
+            "account",
+            "balances[id][account]",
+            "value",
+            "id"
+          ]
+        }
+      ]
     },
     {
       "id": "burnBatch",
-      "guard": "account != address(0) && (caller == account || operatorApprovals[account][caller]) && len(ids) == len(values)",
+      "guard": "(caller == account || operatorApprovals[account][caller]) && account != address(0) && len(ids) == len(values)",
       "event_id": "TransferBatch",
       "event_bindings": {
-        "operator": "caller",
-        "ids": "ids",
         "from": "account",
+        "ids": "ids",
+        "operator": "caller",
         "to": "address(0)",
         "values": "values"
-      }
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC1155MissingApprovalForAll",
+          "args": [
+            "caller",
+            "account"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC1155InvalidSender",
+          "args": [
+            "account"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC1155InvalidArrayLength",
+          "args": [
+            "len(ids)",
+            "len(values)"
+          ]
+        }
+      ]
     }
   ],
   "arcs": [
@@ -608,6 +795,51 @@
     {
       "name": "minter",
       "type": "address"
+    },
+    {
+      "name": "uri",
+      "type": "string"
+    }
+  ],
+  "genesis_events": [
+    {
+      "event": "RoleAdminChanged",
+      "bindings": {
+        "newAdminRole": "DEFAULT_ADMIN_ROLE",
+        "previousAdminRole": "DEFAULT_ADMIN_ROLE",
+        "role": "MINTER_ROLE"
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "uri",
+      "params": [
+        {
+          "name": "id",
+          "type": "uint256"
+        }
+      ],
+      "returns": "string",
+      "value": "$uri"
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IAccessControl",
+      "id": "0x7965db0b"
+    },
+    {
+      "name": "IERC1155",
+      "id": "0xd9b67a26"
+    },
+    {
+      "name": "IERC1155MetadataURI",
+      "id": "0x0e89341c"
     }
   ]
 }
