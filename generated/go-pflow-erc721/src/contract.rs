@@ -2,43 +2,41 @@
 // Do not edit: change the schema and regenerate.
 
 use cosmwasm_std::{
-    entry_point, to_json_binary, Api, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order,
-    Response, StdResult, Storage, Uint256,
+    entry_point, to_json_binary, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order, Response,
+    StdResult, Storage, Uint256,
 };
 
 use crate::error::ContractError;
 use crate::msg::{
     Entry, ExecuteMsg, InstantiateMsg, MarkingResponse, ModelResponse, QueryMsg, StateEntries,
 };
+use crate::pflow;
 use crate::state::{
-    load_approved, load_balances, load_operators, load_owners, store_approved, store_balances,
-    store_operators, store_owners, uint_key, ADMIN, APPROVED, BALANCES, OPERATORS, OWNERS, SEQ,
+    load_approved, load_balances, load_operators, load_owners, read_approved, read_operators,
+    read_owners, store_approved, store_balances, store_operators, store_owners, uint_key, APPROVED,
+    BALANCES, OPERATORS, OWNERS, SEQ,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
+/// Deploys the net at its initial marking, the genesis parameters
+/// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
     deps: DepsMut,
     _env: Env,
-    info: MessageInfo,
-    msg: InstantiateMsg,
+    _info: MessageInfo,
+    _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    let admin = match msg.admin {
-        Some(a) => deps.api.addr_validate(&a)?.into_string(),
-        None => info.sender.into_string(),
-    };
-    ADMIN.save(deps.storage, &admin)?;
     SEQ.save(deps.storage, &0)?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
-        .add_attribute("admin", admin)
         .add_attribute("pflow_cid", MODEL_CID))
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn execute(
     deps: DepsMut,
-    _env: Env,
+    env: Env,
     info: MessageInfo,
     msg: ExecuteMsg,
 ) -> Result<Response, ContractError> {
@@ -48,32 +46,23 @@ pub fn execute(
             to,
             token_id,
             amount,
-        } => execute_transfer_from(deps, info, from, to, token_id, amount),
-        ExecuteMsg::Approve { to, token_id } => execute_approve(deps, info, to, token_id),
+        } => execute_transfer_from(deps, env, info, from, to, token_id, amount),
+        ExecuteMsg::Approve { to, token_id } => execute_approve(deps, env, info, to, token_id),
         ExecuteMsg::SetApprovalForAll {
             owner,
             operator,
             is_approved,
-        } => execute_set_approval_for_all(deps, info, owner, operator, is_approved),
+        } => execute_set_approval_for_all(deps, env, info, owner, operator, is_approved),
         ExecuteMsg::Mint {
             to,
             token_id,
             amount,
-        } => execute_mint(deps, info, to, token_id, amount),
+        } => execute_mint(deps, env, info, to, token_id, amount),
         ExecuteMsg::Burn {
             from,
             token_id,
             amount,
-        } => execute_burn(deps, info, from, token_id, amount),
-    }
-}
-
-/// `""` is `address(0)`; anything else must be a valid address.
-fn valid_addr(api: &dyn Api, a: String) -> StdResult<String> {
-    if a.is_empty() {
-        Ok(a)
-    } else {
-        Ok(api.addr_validate(&a)?.into_string())
+        } => execute_burn(deps, env, info, from, token_id, amount),
     }
 }
 
@@ -88,6 +77,7 @@ fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
 /// `transferFrom`: guard `owners[tokenId] == from && (caller == from || approved[tokenId] == caller || operators[from][caller])`.
 pub fn execute_transfer_from(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     from: String,
     to: String,
@@ -95,82 +85,144 @@ pub fn execute_transfer_from(
     amount: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let from = valid_addr(deps.api, from)?;
-    let to = valid_addr(deps.api, to)?;
 
-    // Guard, one check per && clause.
+    // The message is well formed.
+    let from = pflow::valid_addr(deps.api, "from", from)?;
+    let to = pflow::valid_addr(deps.api, "to", to)?;
+    pflow::check_int("tokenId", token_id)?;
+    pflow::check_int("amount", amount)?;
+
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    if !(load_owners(st, token_id)? == from) {
-        return Err(guard_failed("transferFrom", 0, "owners[tokenId] == from"));
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("transferFrom", 1, "owners[tokenId] == from"),
+            2 => guard_failed(
+                "transferFrom",
+                2,
+                "caller == from || approved[tokenId] == caller || operators[from][caller]",
+            ),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: owners[tokenId] == from
+    match pflow::clause(pflow::eq(
+        read_owners(st, pflow::int_of(token_id)),
+        Ok(from.clone()),
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
     }
-    if !(caller == from
-        || load_approved(st, token_id)? == caller
-        || load_operators(st, &from, &caller)?)
-    {
-        return Err(guard_failed(
-            "transferFrom",
-            1,
-            "caller == from || approved[tokenId] == caller || operators[from][caller]",
-        ));
+    // 2: caller == from || approved[tokenId] == caller || operators[from][caller]
+    match pflow::clause(pflow::or(
+        pflow::or(pflow::eq(Ok(caller.clone()), Ok(from.clone())), || {
+            pflow::eq(
+                read_approved(st, pflow::int_of(token_id)),
+                Ok(caller.clone()),
+            )
+        }),
+        || read_operators(st, Ok(from.clone()), Ok(caller.clone())),
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((2, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "transferFrom".into(),
+            detail,
+        });
     }
 
     // Arcs: inputs, then outputs.
-    // owners[tokenId] = default
+    // owners[tokenId] = zero
     store_owners(deps.storage, token_id, String::new())?;
-    // approved[tokenId] = default
+    // approved[tokenId] = zero
     store_approved(deps.storage, token_id, String::new())?;
     // balances[from] -= amount
-    let v = load_balances(deps.storage, &from)?
-        .checked_sub(amount)
-        .map_err(|_| ContractError::Underflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::debit("balances", load_balances(deps.storage, &from)?, amount)?;
     store_balances(deps.storage, &from, v)?;
     // owners[tokenId] = to
     store_owners(deps.storage, token_id, to.clone())?;
     // balances[to] += amount
-    let v = load_balances(deps.storage, &to)?
-        .checked_add(amount)
-        .map_err(|_| ContractError::Overflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::credit("balances", load_balances(deps.storage, &to)?, amount)?;
     store_balances(deps.storage, &to, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "transferFrom")
         .add_event(
             Event::new("TransferFrom")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller)
-                .add_attribute("from", from)
-                .add_attribute("to", to)
+                .add_attribute("caller", caller.clone())
+                .add_attribute("from", from.clone())
+                .add_attribute("to", to.clone())
                 .add_attribute("tokenId", token_id.to_string())
                 .add_attribute("amount", amount.to_string()),
-        ))
+        );
+    Ok(response)
 }
 
 /// `approve`: guard `owners[tokenId] == caller || operators[owners[tokenId]][caller]`.
 pub fn execute_approve(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     to: String,
     token_id: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let to = valid_addr(deps.api, to)?;
 
-    // Guard, one check per && clause.
+    // The message is well formed.
+    let to = pflow::valid_addr(deps.api, "to", to)?;
+    pflow::check_int("tokenId", token_id)?;
+
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    if !(load_owners(st, token_id)? == caller
-        || load_operators(st, &load_owners(st, token_id)?, &caller)?)
-    {
-        return Err(guard_failed(
-            "approve",
-            0,
-            "owners[tokenId] == caller || operators[owners[tokenId]][caller]",
-        ));
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed(
+                "approve",
+                1,
+                "owners[tokenId] == caller || operators[owners[tokenId]][caller]",
+            ),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: owners[tokenId] == caller || operators[owners[tokenId]][caller]
+    match pflow::clause(pflow::or(
+        pflow::eq(read_owners(st, pflow::int_of(token_id)), Ok(caller.clone())),
+        || {
+            read_operators(
+                st,
+                read_owners(st, pflow::int_of(token_id)),
+                Ok(caller.clone()),
+            )
+        },
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "approve".into(),
+            detail,
+        });
     }
 
     // Arcs: inputs, then outputs.
@@ -179,28 +231,32 @@ pub fn execute_approve(
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "approve")
         .add_event(
             Event::new("Approve")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller)
-                .add_attribute("to", to)
+                .add_attribute("caller", caller.clone())
+                .add_attribute("to", to.clone())
                 .add_attribute("tokenId", token_id.to_string()),
-        ))
+        );
+    Ok(response)
 }
 
 /// `setApprovalForAll`.
 pub fn execute_set_approval_for_all(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     owner: String,
     operator: String,
     is_approved: bool,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let owner = valid_addr(deps.api, owner)?;
-    let operator = valid_addr(deps.api, operator)?;
+
+    // The message is well formed.
+    let owner = pflow::valid_addr(deps.api, "owner", owner)?;
+    let operator = pflow::valid_addr(deps.api, "operator", operator)?;
 
     // Arcs: inputs, then outputs.
     // operators[owner][operator] = isApproved
@@ -208,106 +264,161 @@ pub fn execute_set_approval_for_all(
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "setApprovalForAll")
         .add_event(
             Event::new("SetApprovalForAll")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller)
-                .add_attribute("owner", owner)
-                .add_attribute("operator", operator)
+                .add_attribute("caller", caller.clone())
+                .add_attribute("owner", owner.clone())
+                .add_attribute("operator", operator.clone())
                 .add_attribute("isApproved", is_approved.to_string()),
-        ))
+        );
+    Ok(response)
 }
 
 /// `mint`: guard `owners[tokenId] == address(0)`.
 pub fn execute_mint(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     to: String,
     token_id: Uint256,
     amount: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let to = valid_addr(deps.api, to)?;
 
-    // Admin only.
-    if caller != ADMIN.load(deps.storage)? {
-        return Err(ContractError::Unauthorized {
-            action: "mint".into(),
-        });
-    }
+    // The message is well formed.
+    let to = pflow::valid_addr(deps.api, "to", to)?;
+    pflow::check_int("tokenId", token_id)?;
+    pflow::check_int("amount", amount)?;
 
-    // Guard, one check per && clause.
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    if !load_owners(st, token_id)?.is_empty() {
-        return Err(guard_failed("mint", 0, "owners[tokenId] == address(0)"));
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("mint", 1, "owners[tokenId] == address(0)"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: owners[tokenId] == address(0)
+    match pflow::clause(pflow::eq(
+        read_owners(st, pflow::int_of(token_id)),
+        Ok(String::new()),
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "mint".into(),
+            detail,
+        });
     }
 
     // Arcs: inputs, then outputs.
     // owners[tokenId] = to
     store_owners(deps.storage, token_id, to.clone())?;
     // balances[to] += amount
-    let v = load_balances(deps.storage, &to)?
-        .checked_add(amount)
-        .map_err(|_| ContractError::Overflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::credit("balances", load_balances(deps.storage, &to)?, amount)?;
     store_balances(deps.storage, &to, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "mint").add_event(
+    let response = Response::new().add_attribute("action", "mint").add_event(
         Event::new("Mint")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller)
-            .add_attribute("to", to)
+            .add_attribute("caller", caller.clone())
+            .add_attribute("to", to.clone())
             .add_attribute("tokenId", token_id.to_string())
             .add_attribute("amount", amount.to_string()),
-    ))
+    );
+    Ok(response)
 }
 
 /// `burn`: guard `owners[tokenId] == caller || approved[tokenId] == caller || operators[owners[tokenId]][caller]`.
 pub fn execute_burn(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     from: String,
     token_id: Uint256,
     amount: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let from = valid_addr(deps.api, from)?;
 
-    // Guard, one check per && clause.
+    // The message is well formed.
+    let from = pflow::valid_addr(deps.api, "from", from)?;
+    pflow::check_int("tokenId", token_id)?;
+    pflow::check_int("amount", amount)?;
+
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    if !(load_owners(st, token_id)? == caller
-        || load_approved(st, token_id)? == caller
-        || load_operators(st, &load_owners(st, token_id)?, &caller)?)
-    {
-        return Err(guard_failed("burn", 0, "owners[tokenId] == caller || approved[tokenId] == caller || operators[owners[tokenId]][caller]"));
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+        1 => guard_failed("burn", 1, "owners[tokenId] == caller || approved[tokenId] == caller || operators[owners[tokenId]][caller]"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: owners[tokenId] == caller || approved[tokenId] == caller || operators[owners[tokenId]][caller]
+    match pflow::clause(pflow::or(
+        pflow::or(
+            pflow::eq(read_owners(st, pflow::int_of(token_id)), Ok(caller.clone())),
+            || {
+                pflow::eq(
+                    read_approved(st, pflow::int_of(token_id)),
+                    Ok(caller.clone()),
+                )
+            },
+        ),
+        || {
+            read_operators(
+                st,
+                read_owners(st, pflow::int_of(token_id)),
+                Ok(caller.clone()),
+            )
+        },
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "burn".into(),
+            detail,
+        });
     }
 
     // Arcs: inputs, then outputs.
-    // owners[tokenId] = default
+    // owners[tokenId] = zero
     store_owners(deps.storage, token_id, String::new())?;
     // balances[from] -= amount
-    let v = load_balances(deps.storage, &from)?
-        .checked_sub(amount)
-        .map_err(|_| ContractError::Underflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::debit("balances", load_balances(deps.storage, &from)?, amount)?;
     store_balances(deps.storage, &from, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "burn").add_event(
+    let response = Response::new().add_attribute("action", "burn").add_event(
         Event::new("Burn")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller)
-            .add_attribute("from", from)
+            .add_attribute("caller", caller.clone())
+            .add_attribute("from", from.clone())
             .add_attribute("tokenId", token_id.to_string())
             .add_attribute("amount", amount.to_string()),
-    ))
+    );
+    Ok(response)
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
@@ -318,7 +429,6 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             name: MODEL_NAME.into(),
             version: MODEL_VERSION.into(),
             cid: MODEL_CID.into(),
-            admin: ADMIN.load(deps.storage)?,
         }),
         QueryMsg::Owners { key0 } => to_json_binary(&load_owners(deps.storage, key0)?),
         QueryMsg::Approved { key0 } => to_json_binary(&load_approved(deps.storage, key0)?),
@@ -329,7 +439,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     }
 }
 
-/// Every state's non-default entries.
+/// Every state's non-zero entries.
 fn marking(deps: Deps) -> StdResult<MarkingResponse> {
     let mut states = Vec::new();
     let entries = OWNERS

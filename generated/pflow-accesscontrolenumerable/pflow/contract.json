@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-accesscontrolenumerable",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_accesscontrolenumerable",
+  "model": {
+    "cid": "cid:1d048eb300df111c880064f022ee3277f7504b23447046f7faa54703016dbb8b",
+    "name": "AccessControlEnumerable",
+    "version": "1.0.0"
+  },
+  "reply": false,
+  "wasm": "pflow_accesscontrolenumerable.wasm"
+}

@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-combined",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_combined",
+  "model": {
+    "cid": "cid:9b034fcd6a140a457acc6cddd91858581d9a432625e0a04c51fdeea7b0b198b5",
+    "name": "Combined",
+    "version": "1.0.0"
+  },
+  "reply": true,
+  "wasm": "pflow_combined.wasm"
+}

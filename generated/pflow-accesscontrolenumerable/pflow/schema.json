@@ -1,0 +1,340 @@
+{
+  "name": "AccessControlEnumerable",
+  "version": "1.0.0",
+  "states": [
+    {
+      "id": "roles",
+      "initial": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": {
+          "$defaultAdmin": true
+        }
+      },
+      "type": "map[bytes32]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "roleAdmin",
+      "type": "map[bytes32]bytes32",
+      "exported": true
+    },
+    {
+      "id": "roleMembers",
+      "initial": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": {
+          "1": "$defaultAdmin"
+        }
+      },
+      "type": "map[bytes32]map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "roleMemberCount",
+      "initial": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": 1
+      },
+      "type": "map[bytes32]uint256",
+      "exported": true
+    },
+    {
+      "id": "roleMemberPositions",
+      "initial": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": {
+          "$defaultAdmin": 1
+        }
+      },
+      "type": "map[bytes32]map[address]uint256",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "grantRole",
+      "guard": "!hasRole(role, account) && index == roleMemberCount[role] + 1",
+      "event_id": "RoleGranted",
+      "event_bindings": {
+        "account": "account",
+        "role": "role",
+        "sender": "caller"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "revokeRole",
+      "guard": "hasRole(role, account) && index == roleMemberPositions[role][account] && count == roleMemberCount[role] && shift == roleMemberCount[role] - index && ((index == count && moved == address(0)) || (index != count && moved == roleMembers[role][count]))",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "account",
+        "role": "role",
+        "sender": "caller"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "renounceRole",
+      "guard": "callerConfirmation == caller && hasRole(role, callerConfirmation) && index == roleMemberPositions[role][callerConfirmation] && count == roleMemberCount[role] && shift == roleMemberCount[role] - index && ((index == count && moved == address(0)) || (index != count && moved == roleMembers[role][count]))",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "callerConfirmation",
+        "role": "role",
+        "sender": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "AccessControlBadConfirmation"
+        }
+      ]
+    }
+  ],
+  "arcs": [
+    {
+      "source": "grantRole",
+      "target": "roles",
+      "keys": [
+        "role",
+        "account"
+      ],
+      "value": "true"
+    },
+    {
+      "source": "grantRole",
+      "target": "roleMembers",
+      "keys": [
+        "role",
+        "index"
+      ],
+      "value": "account"
+    },
+    {
+      "source": "grantRole",
+      "target": "roleMemberCount",
+      "keys": [
+        "role"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "grantRole",
+      "target": "roleMemberPositions",
+      "keys": [
+        "role",
+        "account"
+      ],
+      "value": "index"
+    },
+    {
+      "source": "roles",
+      "target": "revokeRole",
+      "keys": [
+        "role",
+        "account"
+      ]
+    },
+    {
+      "source": "roleMembers",
+      "target": "revokeRole",
+      "keys": [
+        "role",
+        "count"
+      ]
+    },
+    {
+      "source": "roleMemberCount",
+      "target": "revokeRole",
+      "keys": [
+        "role"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "roleMemberPositions",
+      "target": "revokeRole",
+      "keys": [
+        "role",
+        "account"
+      ],
+      "value": "index"
+    },
+    {
+      "source": "roleMemberPositions",
+      "target": "revokeRole",
+      "keys": [
+        "role",
+        "moved"
+      ],
+      "value": "shift"
+    },
+    {
+      "source": "revokeRole",
+      "target": "roleMembers",
+      "keys": [
+        "role",
+        "index"
+      ],
+      "value": "moved"
+    },
+    {
+      "source": "roles",
+      "target": "renounceRole",
+      "keys": [
+        "role",
+        "callerConfirmation"
+      ]
+    },
+    {
+      "source": "roleMembers",
+      "target": "renounceRole",
+      "keys": [
+        "role",
+        "count"
+      ]
+    },
+    {
+      "source": "roleMemberCount",
+      "target": "renounceRole",
+      "keys": [
+        "role"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "roleMemberPositions",
+      "target": "renounceRole",
+      "keys": [
+        "role",
+        "callerConfirmation"
+      ],
+      "value": "index"
+    },
+    {
+      "source": "roleMemberPositions",
+      "target": "renounceRole",
+      "keys": [
+        "role",
+        "moved"
+      ],
+      "value": "shift"
+    },
+    {
+      "source": "renounceRole",
+      "target": "roleMembers",
+      "keys": [
+        "role",
+        "index"
+      ],
+      "value": "moved"
+    }
+  ],
+  "events": [
+    {
+      "id": "RoleGranted",
+      "signature": "RoleGranted(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleRevoked",
+      "signature": "RoleRevoked(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleAdminChanged",
+      "signature": "RoleAdminChanged(bytes32,bytes32,bytes32)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "previousAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "newAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "id": "AccessControlUnauthorizedAccount",
+      "signature": "AccessControlUnauthorizedAccount(address,bytes32)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "neededRole",
+          "type": "bytes32"
+        }
+      ]
+    },
+    {
+      "id": "AccessControlBadConfirmation",
+      "signature": "AccessControlBadConfirmation()",
+      "parameters": []
+    }
+  ],
+  "roles": [
+    {
+      "name": "DEFAULT_ADMIN_ROLE",
+      "id": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "genesis": [
+    {
+      "name": "defaultAdmin",
+      "type": "address"
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IAccessControl",
+      "id": "0x7965db0b"
+    },
+    {
+      "name": "IAccessControlEnumerable",
+      "id": "0x5a05180f"
+    }
+  ]
+}

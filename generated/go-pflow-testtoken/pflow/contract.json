@@ -7,8 +7,6 @@
     "name": "TestToken",
     "version": "ERC-020:1.0.0"
   },
-  "privileged": [
-    "mint"
-  ],
+  "reply": false,
   "wasm": "pflow_go_pflow_testtoken.wasm"
 }

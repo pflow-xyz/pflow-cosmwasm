@@ -2,67 +2,57 @@
 // Do not edit: change the schema and regenerate.
 
 use cosmwasm_std::{
-    entry_point, to_json_binary, Api, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order,
-    Response, StdResult, Storage, Uint256,
+    entry_point, to_json_binary, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order, Response,
+    StdResult, Storage, Uint256,
 };
 
 use crate::error::ContractError;
 use crate::msg::{
     Entry, ExecuteMsg, InstantiateMsg, MarkingResponse, ModelResponse, QueryMsg, StateEntries,
 };
+use crate::pflow;
 use crate::state::{
-    load_allowances, load_balances, load_total_supply, store_allowances, store_balances,
-    store_total_supply, ADMIN, ALLOWANCES, BALANCES, SEQ, TOTAL_SUPPLY,
+    load_allowances, load_balances, load_total_supply, read_allowances, read_balances,
+    store_allowances, store_balances, store_total_supply, ALLOWANCES, BALANCES, SEQ, TOTAL_SUPPLY,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
+/// Deploys the net at its initial marking, the genesis parameters
+/// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
     deps: DepsMut,
     _env: Env,
-    info: MessageInfo,
-    msg: InstantiateMsg,
+    _info: MessageInfo,
+    _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    let admin = match msg.admin {
-        Some(a) => deps.api.addr_validate(&a)?.into_string(),
-        None => info.sender.into_string(),
-    };
-    ADMIN.save(deps.storage, &admin)?;
     SEQ.save(deps.storage, &0)?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
-        .add_attribute("admin", admin)
         .add_attribute("pflow_cid", MODEL_CID))
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn execute(
     deps: DepsMut,
-    _env: Env,
+    env: Env,
     info: MessageInfo,
     msg: ExecuteMsg,
 ) -> Result<Response, ContractError> {
     match msg {
-        ExecuteMsg::Transfer { from, to, amount } => execute_transfer(deps, info, from, to, amount),
+        ExecuteMsg::Transfer { from, to, amount } => {
+            execute_transfer(deps, env, info, from, to, amount)
+        }
         ExecuteMsg::Approve {
             owner,
             spender,
             amount,
-        } => execute_approve(deps, info, owner, spender, amount),
+        } => execute_approve(deps, env, info, owner, spender, amount),
         ExecuteMsg::TransferFrom { from, to, amount } => {
-            execute_transfer_from(deps, info, from, to, amount)
+            execute_transfer_from(deps, env, info, from, to, amount)
         }
-        ExecuteMsg::Mint { to, amount } => execute_mint(deps, info, to, amount),
-        ExecuteMsg::Burn { from, amount } => execute_burn(deps, info, from, amount),
-    }
-}
-
-/// `""` is `address(0)`; anything else must be a valid address.
-fn valid_addr(api: &dyn Api, a: String) -> StdResult<String> {
-    if a.is_empty() {
-        Ok(a)
-    } else {
-        Ok(api.addr_validate(&a)?.into_string())
+        ExecuteMsg::Mint { to, amount } => execute_mint(deps, env, info, to, amount),
+        ExecuteMsg::Burn { from, amount } => execute_burn(deps, env, info, from, amount),
     }
 }
 
@@ -77,246 +67,318 @@ fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
 /// `transfer`: guard `balances[from] >= amount && to != address(0)`.
 pub fn execute_transfer(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     from: String,
     to: String,
     amount: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let from = valid_addr(deps.api, from)?;
-    let to = valid_addr(deps.api, to)?;
 
-    // Guard, one check per && clause.
+    // The message is well formed.
+    let from = pflow::valid_addr(deps.api, "from", from)?;
+    let to = pflow::valid_addr(deps.api, "to", to)?;
+    pflow::check_int("amount", amount)?;
+
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    if !(load_balances(st, &from)? >= amount) {
-        return Err(guard_failed("transfer", 0, "balances[from] >= amount"));
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("transfer", 1, "balances[from] >= amount"),
+            2 => guard_failed("transfer", 2, "to != address(0)"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: balances[from] >= amount
+    match pflow::clause(pflow::ge(
+        read_balances(st, Ok(from.clone())),
+        pflow::int_of(amount),
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
     }
-    if to.is_empty() {
-        return Err(guard_failed("transfer", 1, "to != address(0)"));
+    // 2: to != address(0)
+    match pflow::clause(pflow::ne(Ok(to.clone()), Ok(String::new())))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((2, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "transfer".into(),
+            detail,
+        });
     }
 
     // Arcs: inputs, then outputs.
     // balances[from] -= amount
-    let v = load_balances(deps.storage, &from)?
-        .checked_sub(amount)
-        .map_err(|_| ContractError::Underflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::debit("balances", load_balances(deps.storage, &from)?, amount)?;
     store_balances(deps.storage, &from, v)?;
     // balances[to] += amount
-    let v = load_balances(deps.storage, &to)?
-        .checked_add(amount)
-        .map_err(|_| ContractError::Overflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::credit("balances", load_balances(deps.storage, &to)?, amount)?;
     store_balances(deps.storage, &to, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "transfer")
         .add_event(
             Event::new("Transfer")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller)
-                .add_attribute("from", from)
-                .add_attribute("to", to)
+                .add_attribute("caller", caller.clone())
+                .add_attribute("from", from.clone())
+                .add_attribute("to", to.clone())
                 .add_attribute("amount", amount.to_string()),
-        ))
+        );
+    Ok(response)
 }
 
 /// `approve`.
 pub fn execute_approve(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     owner: String,
     spender: String,
     amount: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let owner = valid_addr(deps.api, owner)?;
-    let spender = valid_addr(deps.api, spender)?;
+
+    // The message is well formed.
+    let owner = pflow::valid_addr(deps.api, "owner", owner)?;
+    let spender = pflow::valid_addr(deps.api, "spender", spender)?;
+    pflow::check_int("amount", amount)?;
 
     // Arcs: inputs, then outputs.
     // allowances[owner][spender] -= amount
-    let v = load_allowances(deps.storage, &owner, &spender)?
-        .checked_sub(amount)
-        .map_err(|_| ContractError::Underflow {
-            state: "allowances".into(),
-        })?;
+    let v = pflow::debit(
+        "allowances",
+        load_allowances(deps.storage, &owner, &spender)?,
+        amount,
+    )?;
     store_allowances(deps.storage, &owner, &spender, v)?;
     // allowances[owner][spender] += amount
-    let v = load_allowances(deps.storage, &owner, &spender)?
-        .checked_add(amount)
-        .map_err(|_| ContractError::Overflow {
-            state: "allowances".into(),
-        })?;
+    let v = pflow::credit(
+        "allowances",
+        load_allowances(deps.storage, &owner, &spender)?,
+        amount,
+    )?;
     store_allowances(deps.storage, &owner, &spender, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "approve")
         .add_event(
             Event::new("Approve")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller)
-                .add_attribute("owner", owner)
-                .add_attribute("spender", spender)
+                .add_attribute("caller", caller.clone())
+                .add_attribute("owner", owner.clone())
+                .add_attribute("spender", spender.clone())
                 .add_attribute("amount", amount.to_string()),
-        ))
+        );
+    Ok(response)
 }
 
 /// `transferFrom`: guard `balances[from] >= amount && allowances[from][caller] >= amount && to != address(0)`.
 pub fn execute_transfer_from(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     from: String,
     to: String,
     amount: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let from = valid_addr(deps.api, from)?;
-    let to = valid_addr(deps.api, to)?;
 
-    // Guard, one check per && clause.
+    // The message is well formed.
+    let from = pflow::valid_addr(deps.api, "from", from)?;
+    let to = pflow::valid_addr(deps.api, "to", to)?;
+    pflow::check_int("amount", amount)?;
+
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    if !(load_balances(st, &from)? >= amount) {
-        return Err(guard_failed("transferFrom", 0, "balances[from] >= amount"));
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("transferFrom", 1, "balances[from] >= amount"),
+            2 => guard_failed("transferFrom", 2, "allowances[from][caller] >= amount"),
+            3 => guard_failed("transferFrom", 3, "to != address(0)"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: balances[from] >= amount
+    match pflow::clause(pflow::ge(
+        read_balances(st, Ok(from.clone())),
+        pflow::int_of(amount),
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
     }
-    if !(load_allowances(st, &from, &caller)? >= amount) {
-        return Err(guard_failed(
-            "transferFrom",
-            1,
-            "allowances[from][caller] >= amount",
-        ));
+    // 2: allowances[from][caller] >= amount
+    match pflow::clause(pflow::ge(
+        read_allowances(st, Ok(from.clone()), Ok(caller.clone())),
+        pflow::int_of(amount),
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((2, e));
+        }
     }
-    if to.is_empty() {
-        return Err(guard_failed("transferFrom", 2, "to != address(0)"));
+    // 3: to != address(0)
+    match pflow::clause(pflow::ne(Ok(to.clone()), Ok(String::new())))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(3, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((3, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "transferFrom".into(),
+            detail,
+        });
     }
 
     // Arcs: inputs, then outputs.
     // balances[from] -= amount
-    let v = load_balances(deps.storage, &from)?
-        .checked_sub(amount)
-        .map_err(|_| ContractError::Underflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::debit("balances", load_balances(deps.storage, &from)?, amount)?;
     store_balances(deps.storage, &from, v)?;
     // allowances[from][caller] -= amount
-    let v = load_allowances(deps.storage, &from, &caller)?
-        .checked_sub(amount)
-        .map_err(|_| ContractError::Underflow {
-            state: "allowances".into(),
-        })?;
+    let v = pflow::debit(
+        "allowances",
+        load_allowances(deps.storage, &from, &caller)?,
+        amount,
+    )?;
     store_allowances(deps.storage, &from, &caller, v)?;
     // balances[to] += amount
-    let v = load_balances(deps.storage, &to)?
-        .checked_add(amount)
-        .map_err(|_| ContractError::Overflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::credit("balances", load_balances(deps.storage, &to)?, amount)?;
     store_balances(deps.storage, &to, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "transferFrom")
         .add_event(
             Event::new("TransferFrom")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller)
-                .add_attribute("from", from)
-                .add_attribute("to", to)
+                .add_attribute("caller", caller.clone())
+                .add_attribute("from", from.clone())
+                .add_attribute("to", to.clone())
                 .add_attribute("amount", amount.to_string()),
-        ))
+        );
+    Ok(response)
 }
 
 /// `mint`.
 pub fn execute_mint(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     to: String,
     amount: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let to = valid_addr(deps.api, to)?;
 
-    // Admin only.
-    if caller != ADMIN.load(deps.storage)? {
-        return Err(ContractError::Unauthorized {
-            action: "mint".into(),
-        });
-    }
+    // The message is well formed.
+    let to = pflow::valid_addr(deps.api, "to", to)?;
+    pflow::check_int("amount", amount)?;
 
     // Arcs: inputs, then outputs.
     // balances[to] += amount
-    let v = load_balances(deps.storage, &to)?
-        .checked_add(amount)
-        .map_err(|_| ContractError::Overflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::credit("balances", load_balances(deps.storage, &to)?, amount)?;
     store_balances(deps.storage, &to, v)?;
     // totalSupply += amount
-    let v = load_total_supply(deps.storage)?
-        .checked_add(amount)
-        .map_err(|_| ContractError::Overflow {
-            state: "totalSupply".into(),
-        })?;
+    let v = pflow::credit("totalSupply", load_total_supply(deps.storage)?, amount)?;
     store_total_supply(deps.storage, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "mint").add_event(
+    let response = Response::new().add_attribute("action", "mint").add_event(
         Event::new("Mint")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller)
-            .add_attribute("to", to)
+            .add_attribute("caller", caller.clone())
+            .add_attribute("to", to.clone())
             .add_attribute("amount", amount.to_string()),
-    ))
+    );
+    Ok(response)
 }
 
 /// `burn`: guard `balances[from] >= amount`.
 pub fn execute_burn(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     from: String,
     amount: Uint256,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let from = valid_addr(deps.api, from)?;
 
-    // Guard, one check per && clause.
+    // The message is well formed.
+    let from = pflow::valid_addr(deps.api, "from", from)?;
+    pflow::check_int("amount", amount)?;
+
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    if !(load_balances(st, &from)? >= amount) {
-        return Err(guard_failed("burn", 0, "balances[from] >= amount"));
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("burn", 1, "balances[from] >= amount"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: balances[from] >= amount
+    match pflow::clause(pflow::ge(
+        read_balances(st, Ok(from.clone())),
+        pflow::int_of(amount),
+    ))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "burn".into(),
+            detail,
+        });
     }
 
     // Arcs: inputs, then outputs.
     // balances[from] -= amount
-    let v = load_balances(deps.storage, &from)?
-        .checked_sub(amount)
-        .map_err(|_| ContractError::Underflow {
-            state: "balances".into(),
-        })?;
+    let v = pflow::debit("balances", load_balances(deps.storage, &from)?, amount)?;
     store_balances(deps.storage, &from, v)?;
     // totalSupply -= amount
-    let v = load_total_supply(deps.storage)?
-        .checked_sub(amount)
-        .map_err(|_| ContractError::Underflow {
-            state: "totalSupply".into(),
-        })?;
+    let v = pflow::debit("totalSupply", load_total_supply(deps.storage)?, amount)?;
     store_total_supply(deps.storage, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "burn").add_event(
+    let response = Response::new().add_attribute("action", "burn").add_event(
         Event::new("Burn")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller)
-            .add_attribute("from", from)
+            .add_attribute("caller", caller.clone())
+            .add_attribute("from", from.clone())
             .add_attribute("amount", amount.to_string()),
-    ))
+    );
+    Ok(response)
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
@@ -327,7 +389,6 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             name: MODEL_NAME.into(),
             version: MODEL_VERSION.into(),
             cid: MODEL_CID.into(),
-            admin: ADMIN.load(deps.storage)?,
         }),
         QueryMsg::Balances { key0 } => to_json_binary(&load_balances(deps.storage, &key0)?),
         QueryMsg::Allowances { key0, key1 } => {
@@ -337,7 +398,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     }
 }
 
-/// Every state's non-default entries.
+/// Every state's non-zero entries.
 fn marking(deps: Deps) -> StdResult<MarkingResponse> {
     let mut states = Vec::new();
     let entries = BALANCES

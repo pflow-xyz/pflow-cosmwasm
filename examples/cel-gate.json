@@ -59,12 +59,14 @@
   "name": "Gate",
   "states": [
     {
+      "capacity": 3,
       "id": "ready",
       "initial": 2,
       "kind": "token",
       "type": "int"
     },
     {
+      "capacity": 3,
       "id": "done",
       "kind": "token",
       "type": "int"

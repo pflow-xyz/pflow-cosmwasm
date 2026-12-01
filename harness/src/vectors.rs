@@ -1,0 +1,461 @@
+//! pflow-cel's conformance vectors (v3) against a deployed contract, in
+//! cw-multi-test (`conformance/`) or cosmwasm-vm (`wasm-parity/`).
+//!
+//! A vector names a net, a transition, its bindings, `marking_in` and a
+//! proposed `marking_out`, and says whether the firing is valid, else the
+//! violation (`kind`, `at`) and, from v3, the custom error the standard
+//! mandates (`error`, OpenZeppelin's). For one vector:
+//!
+//! 1. the contract is deployed with the walks' genesis arguments
+//!    (`standards::walk::genesis_args`), its genesis marking cleared from
+//!    storage and `marking_in` written in its place, then read back
+//!    through the `Marking {}` query;
+//! 2. the transition is executed as the message a client sends
+//!    ([`bridge::prepare`] in [`Mode::Vector`]): the bindings as its
+//!    fields, `caller` as the sender, the block time at the vector's `now`,
+//!    a permit signed by the vector's `signer`, a receiver contract at the
+//!    callback's account answering as the vector says;
+//! 3. the contract's verdict (it fired, and the marking it then reports;
+//!    or it refused, and why) must be the vector's: the same validity, the
+//!    same violation kind at the same place, binding or transition, and
+//!    the same custom error; a valid firing's event too.
+//!
+//! The contract computes some bindings itself. A vector that leaves one
+//! out cannot be a call ([`Class::NotACall`]), nor can one whose integer is
+//! negative where the message has a `uint256`. One whose value is not the
+//! one the contract computes from `marking_in` is run with the computed
+//! value: if that changes pflow's own verdict the vector is a
+//! [`Class::KnownDisagreement`], held to pflow's verdict under the
+//! computed value instead.
+
+use pflow_cosmwasm::ir::{Ir, Source};
+use pflow_tokenmodel::firing::{self, Bindings, Marking, Native, Net, Violation};
+use pflow_tokenmodel::Schema;
+use serde_json::{json, Value};
+
+use crate::addr::Addrs;
+use crate::bridge::{self, prepare, ChainInfo, Mode, Note, DEFAULT_TIME};
+use crate::chain::{contract_addr, Chain, Deploy};
+use crate::parity::deployed;
+use crate::verdict::{agrees, refusal, unsendable};
+
+/// The latest block time a CosmWasm `Timestamp` (nanoseconds in a u64)
+/// holds, in seconds.
+pub const MAX_TIME: u64 = u64::MAX / 1_000_000_000;
+
+/// The suite label the manifest gives these vectors.
+pub fn suite(doc: &Value) -> String {
+    format!(
+        "pflow-cel/conformance.json@{}",
+        doc["version"].as_u64().expect("a version")
+    )
+}
+
+/// How a vector stands against the contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Class {
+    /// The contract's verdict is the vector's.
+    Agree,
+    /// The contract computes a binding the vector gives otherwise, and
+    /// that changes pflow's verdict; the contract agrees with pflow under
+    /// the computed value.
+    KnownDisagreement(String),
+    /// No message can say what the vector says.
+    NotACall(String),
+    /// The contract's verdict is not the vector's (a failure).
+    Disagree(String),
+}
+
+impl Class {
+    /// The manifest's `result`.
+    pub fn result(&self) -> &'static str {
+        match self {
+            Class::Agree => "agree",
+            Class::KnownDisagreement(_) => "known_disagreement",
+            Class::NotACall(_) => "not_a_contract_call",
+            Class::Disagree(_) => "fail",
+        }
+    }
+}
+
+/// One vector's run.
+#[derive(Debug, Clone)]
+pub struct Run {
+    pub name: String,
+    pub net: String,
+    pub transition: String,
+    /// `valid` or the violation kind.
+    pub expect: String,
+    /// The contract's verdict: `valid`, or the refusal's kind (and custom
+    /// error), or `not run`.
+    pub contract: String,
+    pub class: Class,
+}
+
+/// What pflow says of a firing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Want {
+    valid: bool,
+    kind: String,
+    at: String,
+    error: String,
+}
+
+impl Want {
+    fn of_vector(v: &Value) -> Want {
+        let e = &v["expect"];
+        let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+        Want {
+            valid: e["valid"].as_bool().unwrap_or(false),
+            kind: s("violation"),
+            at: s("at"),
+            error: s("error"),
+        }
+    }
+
+    fn of_firing(r: &Result<Marking, Violation>, marking_out: &Marking) -> Want {
+        match r {
+            Ok(m) if m == marking_out => Want {
+                valid: true,
+                kind: String::new(),
+                at: String::new(),
+                error: String::new(),
+            },
+            Ok(m) => {
+                let at = m
+                    .keys()
+                    .chain(marking_out.keys())
+                    .find(|k| m.get(*k) != marking_out.get(*k))
+                    .cloned()
+                    .unwrap_or_default();
+                Want {
+                    valid: false,
+                    kind: "marking_mismatch".into(),
+                    at,
+                    error: String::new(),
+                }
+            }
+            Err(v) => Want {
+                valid: false,
+                kind: v.kind.to_string(),
+                at: v.at.clone(),
+                error: v.error.clone(),
+            },
+        }
+    }
+}
+
+/// The net a vector names, as the vectors file gives it.
+pub fn net_of(doc: &Value, net: &str) -> Net {
+    serde_json::from_value(doc["nets"][net].clone()).unwrap_or_else(|e| panic!("{net}: net: {e}"))
+}
+
+fn obj(v: &Value) -> Marking {
+    v.as_object()
+        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
+}
+
+/// The block time at which the contract's ERC-5725 view gives the
+/// vector's value, for an action with no clock of its own.
+fn vesting_time(ir: &Ir, action: &str, m: &Marking, b: &Bindings) -> u64 {
+    let Some(a) = ir.action(action) else {
+        return DEFAULT_TIME;
+    };
+    if a.bindings.iter().any(|d| matches!(d.source, Source::Clock)) {
+        return DEFAULT_TIME;
+    }
+    for d in &a.bindings {
+        let Source::Vested { schedules, token } = &d.source else {
+            continue;
+        };
+        let Some(want) = b.get(&d.name).and_then(Value::as_i64) else {
+            continue;
+        };
+        let k = match b.get(token) {
+            Some(Value::String(s)) => s.clone(),
+            Some(v) => v.to_string(),
+            None => continue,
+        };
+        let end = m
+            .get(schedules)
+            .and_then(|s| s.get(&k))
+            .and_then(|s| s.get("end"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let mut times = vec![DEFAULT_TIME];
+        times.extend(0..=end.min(100_000) + 1);
+        for t in times {
+            if bridge::vested(m, schedules, &k, t as i64) == Some(want) {
+                return t;
+            }
+        }
+    }
+    DEFAULT_TIME
+}
+
+/// Runs vector `v` (of `doc`) on the contract `make` deploys; `standard`
+/// is the schema the contract was generated from (genesis parameters
+/// unsubstituted).
+pub fn run<C: Chain>(
+    ir: &Ir,
+    standard: &Schema,
+    doc: &Value,
+    v: &Value,
+    make: &dyn Fn(&Deploy) -> C,
+) -> Run {
+    let name = v["name"].as_str().expect("name").to_string();
+    let net_id = v["net"].as_str().expect("net").to_string();
+    let transition = v["transition"].as_str().expect("transition").to_string();
+    let net = net_of(doc, &net_id);
+    let s = &net.schema;
+    let want = Want::of_vector(v);
+    let expect = if want.valid {
+        "valid".to_string()
+    } else {
+        want.kind.clone()
+    };
+    let mut out = Run {
+        name: name.clone(),
+        net: net_id,
+        transition: transition.clone(),
+        expect,
+        contract: "not run".into(),
+        class: Class::Agree,
+    };
+    if want.kind == "malformed_marking" {
+        out.class = Class::NotACall(
+            "the vector's marking is malformed: no contract storage holds it".into(),
+        );
+        return out;
+    }
+    let bindings: Bindings = obj(&v["bindings"]);
+    if let Some(a) = ir.action(&transition) {
+        if let Some(p) = a
+            .params
+            .iter()
+            .find(|p| !bindings.contains_key(&p.name) && !a.default_true.contains(&p.name))
+        {
+            out.class = Class::NotACall(format!(
+                "the vector leaves out `{}`, a field of every {} message",
+                p.name, transition
+            ));
+            return out;
+        }
+    }
+    let m_in = firing::canonical(s, &obj(&v["marking_in"]));
+    let m_out = firing::canonical(s, &obj(&v["marking_out"]));
+    let mut addrs = Addrs::new();
+    let time = vesting_time(ir, &transition, &m_in, &bindings);
+
+    // What the contract computes: the vector's declared bindings at the
+    // values the transaction makes it compute.
+    let probe = ChainInfo {
+        chain_id: String::new(),
+        contract: contract_addr(),
+        receiver: None,
+    };
+    let tx0 = prepare(
+        ir,
+        s,
+        &m_in,
+        &transition,
+        &bindings,
+        time,
+        &probe,
+        &mut addrs,
+        Mode::Vector,
+    );
+    if let Some(Note::Withheld { binding }) = tx0
+        .notes
+        .iter()
+        .find(|n| matches!(n, Note::Withheld { .. }))
+    {
+        out.class = Class::NotACall(format!(
+            "the vector leaves out `{binding}`, which the contract computes itself"
+        ));
+        return out;
+    }
+
+    let init = bridge::instantiate_msg(
+        ir,
+        &pflow_tokenmodel::standards::walk::genesis_args(),
+        &mut addrs,
+    );
+    let mut chain = make(&Deploy {
+        init,
+        receiver: tx0.wants_receiver_at.clone(),
+    });
+    let info = chain.info();
+    let tx = prepare(
+        ir,
+        s,
+        &m_in,
+        &transition,
+        &bindings,
+        time,
+        &info,
+        &mut addrs,
+        Mode::Vector,
+    );
+
+    // Load marking_in in place of the genesis marking.
+    let genesis = pflow_tokenmodel::Runtime::new(deployed(standard)).marking_json();
+    let old = bridge::storage_of(ir, &genesis, &mut addrs).expect("the genesis marking stores");
+    chain.remove_storage(&old.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>());
+    match bridge::storage_of(ir, &m_in, &mut addrs) {
+        Ok(kv) => chain.write_storage(&kv),
+        Err(e) => {
+            out.class = Class::NotACall(format!("marking_in cannot be stored: {e}"));
+            return out;
+        }
+    }
+    let marking = |chain: &mut C, addrs: &Addrs| -> Marking {
+        let q = chain.query(&json!({ "marking": {} }));
+        bridge::marking_of(ir, s, &q, addrs).expect("the marking reads back")
+    };
+    let loaded = marking(&mut chain, &addrs);
+    assert_eq!(loaded, m_in, "{name}: marking_in did not load");
+
+    // pflow's verdict under what the contract computes, when that differs.
+    let differs: Vec<String> = tx
+        .notes
+        .iter()
+        .filter_map(|n| match n {
+            Note::Differs {
+                binding,
+                value,
+                chain,
+            } => Some(format!(
+                "`{binding}`: the vector's {value}, the contract's {chain}"
+            )),
+            Note::Withheld { .. } => None,
+        })
+        .collect();
+    let mut target = want.clone();
+    let mut disagreement = None;
+    if !differs.is_empty() {
+        let mut b2 = bindings.clone();
+        for n in &tx.notes {
+            if let Note::Differs { binding, chain, .. } = n {
+                b2.insert(binding.clone(), chain.clone());
+            }
+        }
+        let r = firing::propose_firing(&net, &m_in, &transition, &b2, &Native);
+        let under = Want::of_firing(&r, &m_out);
+        if under != want {
+            disagreement = Some(format!(
+                "the contract computes {}; pflow then says {}",
+                differs.join(", "),
+                if under.valid {
+                    "valid".to_string()
+                } else {
+                    format!("{} at {} {}", under.kind, under.at, under.error)
+                }
+            ));
+            target = under;
+        }
+    }
+
+    if tx.time > MAX_TIME {
+        out.class = Class::NotACall(format!(
+            "block time {} is past what a chain's timestamp holds",
+            tx.time
+        ));
+        return out;
+    }
+    let got = chain.execute(&tx.sender, &tx.msg, tx.time, tx.receiver_accepts);
+    let (contract, verdict) = match &got {
+        Ok(_) => {
+            let after = marking(&mut chain, &addrs);
+            let verdict = if target.valid {
+                if after == m_out {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "fired, but the marking is {} not {}",
+                        bridge::describe(&after),
+                        bridge::describe(&m_out)
+                    ))
+                }
+            } else if target.kind == "marking_mismatch" {
+                if after != m_out && after.get(&target.at) != m_out.get(&target.at) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "the output agrees with the tampered marking_out at {}",
+                        target.at
+                    ))
+                }
+            } else {
+                Err(format!(
+                    "fired; pflow refuses ({} at {})",
+                    target.kind, target.at
+                ))
+            };
+            ("valid".to_string(), verdict)
+        }
+        Err(text) if unsendable(&tx.msg, text) => {
+            out.contract = "not a call".into();
+            out.class = if target.valid {
+                Class::Disagree(format!("a negative uint256 field, but pflow fires: {text}"))
+            } else {
+                Class::NotACall("a negative integer where the message has a uint256".into())
+            };
+            return out;
+        }
+        Err(text) => {
+            let mut r = refusal(text);
+            // A message without a permit's signature or a proof is
+            // missing what its binding is computed from.
+            if r.kind == "missing_binding" {
+                if let Some(a) = ir.action(&transition) {
+                    for b in &a.bindings {
+                        let fields: &[&str] = match b.source {
+                            Source::Permit { .. } => &["pubkey", "signature"],
+                            Source::Verifier { .. } => &["proof"],
+                            _ => &[],
+                        };
+                        if fields.contains(&r.at.as_str()) {
+                            r.at = b.name.clone();
+                        }
+                    }
+                }
+            }
+            let label = match &r.oz {
+                Some(e) => format!("{} {e}", r.kind),
+                None => r.kind.clone(),
+            };
+            let verdict = if target.valid || target.kind == "marking_mismatch" {
+                Err(format!(
+                    "refused: {}",
+                    text.lines().last().unwrap_or_default()
+                ))
+            } else if !agrees(&r, &target.kind, &target.at) {
+                Err(format!(
+                    "refused with {} at {:?}, pflow {} at {}: {}",
+                    r.kind,
+                    r.at,
+                    target.kind,
+                    target.at,
+                    text.lines().last().unwrap_or_default()
+                ))
+            } else if r.oz.clone().unwrap_or_default() != target.error {
+                Err(format!(
+                    "refused with error {:?}, pflow names {:?}",
+                    r.oz, target.error
+                ))
+            } else {
+                Ok(())
+            };
+            (label, verdict)
+        }
+    };
+    out.contract = contract;
+    out.class = match (verdict, disagreement) {
+        (Ok(()), None) => Class::Agree,
+        (Ok(()), Some(d)) => Class::KnownDisagreement(d),
+        (Err(e), _) => Class::Disagree(e),
+    };
+    out
+}

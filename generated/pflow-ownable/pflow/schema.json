@@ -1,0 +1,103 @@
+{
+  "name": "Ownable",
+  "version": "1.0.0",
+  "states": [
+    {
+      "id": "owner",
+      "initial": "$initialOwner",
+      "type": "address",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "transferOwnership",
+      "guard": "newOwner != address(0)",
+      "event_id": "OwnershipTransferred",
+      "event_bindings": {
+        "newOwner": "newOwner",
+        "previousOwner": "caller"
+      },
+      "access": "onlyOwner",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "OwnableInvalidOwner",
+          "args": [
+            "address(0)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "renounceOwnership",
+      "event_id": "OwnershipTransferred",
+      "event_bindings": {
+        "newOwner": "address(0)",
+        "previousOwner": "caller"
+      },
+      "access": "onlyOwner"
+    }
+  ],
+  "arcs": [
+    {
+      "source": "owner",
+      "target": "transferOwnership"
+    },
+    {
+      "source": "transferOwnership",
+      "target": "owner",
+      "value": "newOwner"
+    },
+    {
+      "source": "owner",
+      "target": "renounceOwnership"
+    }
+  ],
+  "events": [
+    {
+      "id": "OwnershipTransferred",
+      "signature": "OwnershipTransferred(address,address)",
+      "parameters": [
+        {
+          "name": "previousOwner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "newOwner",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "id": "OwnableUnauthorizedAccount",
+      "signature": "OwnableUnauthorizedAccount(address)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "OwnableInvalidOwner",
+      "signature": "OwnableInvalidOwner(address)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    }
+  ],
+  "genesis": [
+    {
+      "name": "initialOwner",
+      "type": "address"
+    }
+  ]
+}

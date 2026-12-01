@@ -8,7 +8,7 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       # rust-toolchain.toml pins 1.99.1 with rustfmt, clippy and wasm32;

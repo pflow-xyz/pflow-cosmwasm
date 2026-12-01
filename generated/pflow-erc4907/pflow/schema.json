@@ -1,0 +1,937 @@
+{
+  "name": "ERC4907",
+  "version": "1.0.0",
+  "states": [
+    {
+      "id": "roles",
+      "initial": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": {
+          "$defaultAdmin": true
+        },
+        "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6": {
+          "$minter": true
+        }
+      },
+      "type": "map[bytes32]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "roleAdmin",
+      "type": "map[bytes32]bytes32",
+      "exported": true
+    },
+    {
+      "id": "owners",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "balances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "tokenApprovals",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "operatorApprovals",
+      "type": "map[address]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "users",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "userExpires",
+      "type": "map[uint256]uint256",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "grantRole",
+      "guard": "!hasRole(role, account)",
+      "event_id": "RoleGranted",
+      "event_bindings": {
+        "account": "account",
+        "role": "role",
+        "sender": "caller"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "revokeRole",
+      "guard": "hasRole(role, account)",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "account",
+        "role": "role",
+        "sender": "caller"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "renounceRole",
+      "guard": "callerConfirmation == caller && hasRole(role, callerConfirmation)",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "callerConfirmation",
+        "role": "role",
+        "sender": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "AccessControlBadConfirmation"
+        }
+      ]
+    },
+    {
+      "id": "transferFrom",
+      "guard": "to != address(0) && owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from && currentExpires == userExpires[tokenId]",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "from",
+        "to": "to",
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "owners[tokenId]"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "safeTransferFrom",
+      "guard": "to != address(0) && owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from && receiverAccepted && currentExpires == userExpires[tokenId]",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "from",
+        "to": "to",
+        "tokenId": "tokenId"
+      },
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, from, tokenId, data) == IERC721Receiver.onERC721Received.selector"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "owners[tokenId]"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "approve",
+      "guard": "owners[tokenId] != address(0) && (owners[tokenId] == caller || operatorApprovals[owners[tokenId]][caller])",
+      "event_id": "Approval",
+      "event_bindings": {
+        "approved": "to",
+        "owner": "owners[tokenId]",
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InvalidApprover",
+          "args": [
+            "caller"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "setApprovalForAll",
+      "guard": "operator != address(0)",
+      "event_id": "ApprovalForAll",
+      "event_bindings": {
+        "approved": "approved",
+        "operator": "operator",
+        "owner": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidOperator",
+          "args": [
+            "operator"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "safeMint",
+      "guard": "to != address(0) && owners[tokenId] == address(0) && receiverAccepted",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "address(0)",
+        "to": "to",
+        "tokenId": "tokenId"
+      },
+      "access": "onlyRole(MINTER_ROLE)",
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, address(0), tokenId, \"\") == IERC721Receiver.onERC721Received.selector"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InvalidSender",
+          "args": [
+            "address(0)"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "burn",
+      "guard": "owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from && currentExpires == userExpires[tokenId]",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "from",
+        "to": "address(0)",
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "setUser",
+      "guard": "owners[tokenId] != address(0) && (owners[tokenId] == caller || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && currentExpires == userExpires[tokenId]",
+      "event_id": "UpdateUser",
+      "event_bindings": {
+        "expires": "expires",
+        "tokenId": "tokenId",
+        "user": "user"
+      }
+    }
+  ],
+  "arcs": [
+    {
+      "source": "grantRole",
+      "target": "roles",
+      "keys": [
+        "role",
+        "account"
+      ],
+      "value": "true"
+    },
+    {
+      "source": "roles",
+      "target": "revokeRole",
+      "keys": [
+        "role",
+        "account"
+      ]
+    },
+    {
+      "source": "roles",
+      "target": "renounceRole",
+      "keys": [
+        "role",
+        "callerConfirmation"
+      ]
+    },
+    {
+      "source": "owners",
+      "target": "transferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "transferFrom",
+      "target": "owners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "tokenApprovals",
+      "target": "transferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "transferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "transferFrom",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "owners",
+      "target": "safeTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "safeTransferFrom",
+      "target": "owners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "tokenApprovals",
+      "target": "safeTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "safeTransferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "safeTransferFrom",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "tokenApprovals",
+      "target": "approve",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "approve",
+      "target": "tokenApprovals",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "operatorApprovals",
+      "target": "setApprovalForAll",
+      "keys": [
+        "caller",
+        "operator"
+      ]
+    },
+    {
+      "source": "setApprovalForAll",
+      "target": "operatorApprovals",
+      "keys": [
+        "caller",
+        "operator"
+      ],
+      "value": "approved"
+    },
+    {
+      "source": "safeMint",
+      "target": "owners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "safeMint",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "owners",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "tokenApprovals",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "burn",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "users",
+      "target": "setUser",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "setUser",
+      "target": "users",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "user"
+    },
+    {
+      "source": "userExpires",
+      "target": "setUser",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "currentExpires"
+    },
+    {
+      "source": "setUser",
+      "target": "userExpires",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "expires"
+    },
+    {
+      "source": "users",
+      "target": "transferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "userExpires",
+      "target": "transferFrom",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "currentExpires"
+    },
+    {
+      "source": "users",
+      "target": "safeTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "userExpires",
+      "target": "safeTransferFrom",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "currentExpires"
+    },
+    {
+      "source": "users",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "userExpires",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "currentExpires"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "ownership",
+      "expr": "forall t: owners[t] != address(0) => balances[owners[t]] >= 1"
+    },
+    {
+      "id": "supply",
+      "expr": "count(owners) == sum(balances)"
+    },
+    {
+      "id": "usersOwned",
+      "expr": "forall t: users[t] != address(0) => owners[t] != address(0)"
+    }
+  ],
+  "events": [
+    {
+      "id": "RoleGranted",
+      "signature": "RoleGranted(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleRevoked",
+      "signature": "RoleRevoked(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleAdminChanged",
+      "signature": "RoleAdminChanged(bytes32,bytes32,bytes32)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "previousAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "newAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "Transfer",
+      "signature": "Transfer(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "Approval",
+      "signature": "Approval(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "approved",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "ApprovalForAll",
+      "signature": "ApprovalForAll(address,address,bool)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "operator",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "approved",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "id": "UpdateUser",
+      "signature": "UpdateUser(uint256,address,uint64)",
+      "parameters": [
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        },
+        {
+          "name": "user",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "expires",
+          "type": "uint64"
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "id": "AccessControlUnauthorizedAccount",
+      "signature": "AccessControlUnauthorizedAccount(address,bytes32)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "neededRole",
+          "type": "bytes32"
+        }
+      ]
+    },
+    {
+      "id": "AccessControlBadConfirmation",
+      "signature": "AccessControlBadConfirmation()",
+      "parameters": []
+    },
+    {
+      "id": "ERC721InvalidOwner",
+      "signature": "ERC721InvalidOwner(address)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721NonexistentToken",
+      "signature": "ERC721NonexistentToken(uint256)",
+      "parameters": [
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC721IncorrectOwner",
+      "signature": "ERC721IncorrectOwner(address,uint256,address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        },
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidSender",
+      "signature": "ERC721InvalidSender(address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidReceiver",
+      "signature": "ERC721InvalidReceiver(address)",
+      "parameters": [
+        {
+          "name": "receiver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InsufficientApproval",
+      "signature": "ERC721InsufficientApproval(address,uint256)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address"
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidApprover",
+      "signature": "ERC721InvalidApprover(address)",
+      "parameters": [
+        {
+          "name": "approver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidOperator",
+      "signature": "ERC721InvalidOperator(address)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address"
+        }
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "name": "DEFAULT_ADMIN_ROLE",
+      "id": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "MINTER_ROLE",
+      "id": "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6"
+    }
+  ],
+  "genesis": [
+    {
+      "name": "defaultAdmin",
+      "type": "address"
+    },
+    {
+      "name": "minter",
+      "type": "address"
+    },
+    {
+      "name": "name",
+      "type": "string"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "baseURI",
+      "type": "string"
+    }
+  ],
+  "genesis_events": [
+    {
+      "event": "RoleAdminChanged",
+      "bindings": {
+        "newAdminRole": "DEFAULT_ADMIN_ROLE",
+        "previousAdminRole": "DEFAULT_ADMIN_ROLE",
+        "role": "MINTER_ROLE"
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "name",
+      "returns": "string",
+      "value": "$name"
+    },
+    {
+      "name": "symbol",
+      "returns": "string",
+      "value": "$symbol"
+    },
+    {
+      "name": "tokenURI",
+      "params": [
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ],
+      "returns": "string",
+      "value": "concat($baseURI, tokenId)",
+      "require": "owners[tokenId] != address(0)",
+      "error": {
+        "clause": 1,
+        "error": "ERC721NonexistentToken",
+        "args": [
+          "tokenId"
+        ]
+      }
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IAccessControl",
+      "id": "0x7965db0b"
+    },
+    {
+      "name": "IERC721",
+      "id": "0x80ac58cd"
+    },
+    {
+      "name": "IERC721Metadata",
+      "id": "0x5b5e139f"
+    },
+    {
+      "name": "IERC4907",
+      "id": "0xad092b5c"
+    }
+  ]
+}

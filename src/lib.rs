@@ -6,25 +6,27 @@
 //! CosmWasm contract crate (cosmwasm-std + cw-storage-plus):
 //!
 //! - one storage item or map per state, holding the marking;
-//! - one `ExecuteMsg` variant per transition, its fields the transition's
-//!   parameters;
-//! - `QueryMsg::Marking {}` (the whole marking, in the form
-//!   [`reference::Marking`] renders), a point query per state and
-//!   `QueryMsg::Model {}` (name, version, the schema's CID, admin);
-//! - each top-level `&&` clause of a guard as a check returning
-//!   `ContractError::GuardFailed { action, clause, expr }`, translated from
-//!   the guard's AST ([`guard`]);
-//! - a `wasm-<Event>` event per fired transition carrying its parameters;
-//! - `tests/parity.rs`: cw-multi-test tests that fire seeded random walks
-//!   on the contract and on the pflow [`reference`] side by side and require
-//!   the same accept/reject, the same `ContractError`, the same marking and
-//!   the event after every step ([`parity`]).
+//! - `InstantiateMsg` with the schema's genesis parameters;
+//! - one `ExecuteMsg` variant per transition (unknown fields refused), its
+//!   fields the transition's parameters plus the evidence its declared
+//!   bindings need (an ERC-2612 signature, a verifier proof);
+//! - the access modifier (`onlyOwner`, `onlyRole(R)`) checked before the
+//!   guard, with OpenZeppelin's errors, then each top-level `&&` clause of
+//!   the guard as a check with CEL's semantics ([`guard`]), reverting with
+//!   the OpenZeppelin error the schema declares for it or `GuardFailed`;
+//! - the declared bindings computed in the contract: the block time, the
+//!   ERC-4626 and ERC-5725 views, the permit signature, receiver callbacks
+//!   as `SubMsg`s settled in `reply`, a stub proof verifier;
+//! - the effect, by `pflow_tokenmodel::firing`'s rule;
+//! - an event per fired transition;
+//! - `QueryMsg::Marking {}`, a point query per state and `QueryMsg::Model {}`;
+//! - `tests/parity.rs`: seeded walks fired on `pflow_tokenmodel::Runtime`
+//!   and on the contract in cw-multi-test, which must agree after every step
+//!   (the harness is `harness/`).
 
 pub mod codegen;
 pub mod guard;
 pub mod ir;
-pub mod parity;
-pub mod reference;
 pub mod types;
 
 use std::path::Path;
@@ -50,23 +52,17 @@ pub enum Error {
 pub struct Options {
     /// The contract crate's package name (`pflow-erc20`).
     pub crate_name: String,
-    /// Transitions only the admin may fire. Defaults to go-pflow's
-    /// Solidity `onlyOwner` set ([`ir::DEFAULT_PRIVILEGED`]).
-    pub privileged: Vec<String>,
-    /// Dependency line the generated tests use for this crate. The default
-    /// is a path two directories up (`generated/<name>/` in this repo).
-    pub generator_dep: String,
+    /// The dependency line the generated parity tests use for the harness
+    /// crate. The default is a path two directories up and into `harness/`
+    /// (`generated/<name>/` in this repo).
+    pub harness_dep: String,
 }
 
 impl Options {
     pub fn new(crate_name: &str) -> Self {
         Options {
             crate_name: crate_name.to_string(),
-            privileged: ir::DEFAULT_PRIVILEGED
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
-            generator_dep: r#"{ path = "../.." }"#.to_string(),
+            harness_dep: r#"{ path = "../../harness" }"#.to_string(),
         }
     }
 }
@@ -98,8 +94,20 @@ pub struct File {
 
 /// Generates the contract crate for `schema`.
 pub fn generate(schema: &Schema, opts: &Options) -> Result<Vec<File>, Error> {
-    let ir = ir::build(schema, &opts.privileged)?;
+    let ir = ir::build(schema)?;
     codegen::contract_crate(schema, &ir, opts)
+}
+
+/// The crate (and `generated/` directory) name of a canonical standard:
+/// `pflow/ERC20` -> `pflow-erc20`.
+pub fn standard_dir(id: &str) -> String {
+    format!(
+        "pflow-{}",
+        id.split_once('/')
+            .map(|(_, n)| n)
+            .unwrap_or(id)
+            .to_ascii_lowercase()
+    )
 }
 
 /// Writes `files` under `dir`, creating directories as needed.

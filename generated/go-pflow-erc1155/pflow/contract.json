@@ -7,8 +7,6 @@
     "name": "ERC1155Token",
     "version": "ERC-1155:1.0.0"
   },
-  "privileged": [
-    "mint"
-  ],
+  "reply": false,
   "wasm": "pflow_go_pflow_erc1155.wasm"
 }

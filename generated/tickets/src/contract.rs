@@ -2,64 +2,52 @@
 // Do not edit: change the schema and regenerate.
 
 use cosmwasm_std::{
-    entry_point, to_json_binary, Api, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order,
-    Response, StdResult, Storage, Uint256,
+    entry_point, to_json_binary, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order, Response,
+    StdResult, Storage, Uint256,
 };
 
 use crate::error::ContractError;
 use crate::msg::{
     Entry, ExecuteMsg, InstantiateMsg, MarkingResponse, ModelResponse, QueryMsg, StateEntries,
 };
+use crate::pflow;
 use crate::state::{
-    load_held, load_open, load_paused, load_seats, load_sold, store_held, store_open, store_paused,
-    store_seats, store_sold, ADMIN, HELD, OPEN, PAUSED, SEATS, SEQ, SOLD,
+    load_held, load_open, load_paused, load_seats, load_sold, read_held, store_held, store_open,
+    store_paused, store_seats, store_sold, HELD, OPEN, PAUSED, SEATS, SEQ, SOLD,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
+/// Deploys the net at its initial marking, the genesis parameters
+/// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
     deps: DepsMut,
     _env: Env,
-    info: MessageInfo,
-    msg: InstantiateMsg,
+    _info: MessageInfo,
+    _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    let admin = match msg.admin {
-        Some(a) => deps.api.addr_validate(&a)?.into_string(),
-        None => info.sender.into_string(),
-    };
-    ADMIN.save(deps.storage, &admin)?;
     SEQ.save(deps.storage, &0)?;
     store_seats(deps.storage, Uint256::from(4u128))?;
     store_open(deps.storage, Uint256::from(1u128))?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
-        .add_attribute("admin", admin)
         .add_attribute("pflow_cid", MODEL_CID))
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn execute(
     deps: DepsMut,
-    _env: Env,
+    env: Env,
     info: MessageInfo,
     msg: ExecuteMsg,
 ) -> Result<Response, ContractError> {
     match msg {
-        ExecuteMsg::Buy {} => execute_buy(deps, info),
-        ExecuteMsg::BuyPair {} => execute_buy_pair(deps, info),
-        ExecuteMsg::Refund {} => execute_refund(deps, info),
-        ExecuteMsg::Pause {} => execute_pause(deps, info),
-        ExecuteMsg::Resume {} => execute_resume(deps, info),
-        ExecuteMsg::Give { to } => execute_give(deps, info, to),
-    }
-}
-
-/// `""` is `address(0)`; anything else must be a valid address.
-fn valid_addr(api: &dyn Api, a: String) -> StdResult<String> {
-    if a.is_empty() {
-        Ok(a)
-    } else {
-        Ok(api.addr_validate(&a)?.into_string())
+        ExecuteMsg::Buy {} => execute_buy(deps, env, info),
+        ExecuteMsg::BuyPair {} => execute_buy_pair(deps, env, info),
+        ExecuteMsg::Refund {} => execute_refund(deps, env, info),
+        ExecuteMsg::Pause {} => execute_pause(deps, env, info),
+        ExecuteMsg::Resume {} => execute_resume(deps, env, info),
+        ExecuteMsg::Give { to } => execute_give(deps, env, info, to),
     }
 }
 
@@ -72,179 +60,179 @@ fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
 }
 
 /// `buy`.
-pub fn execute_buy(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+pub fn execute_buy(deps: DepsMut, _env: Env, info: MessageInfo) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_seats(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::InsufficientTokens {
             action: "buy".into(),
+            state: "seats".into(),
         });
     }
     if load_open(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::InsufficientTokens {
             action: "buy".into(),
+            state: "open".into(),
         });
     }
     if load_paused(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::Inhibited {
             action: "buy".into(),
+            state: "paused".into(),
         });
     }
 
     // Arcs: inputs, then outputs.
     // seats -= 1 (token)
-    let v = load_seats(deps.storage)?
-        .checked_sub(Uint256::from(1u128))
-        .map_err(|_| ContractError::NotEnabled {
-            action: "buy".into(),
-        })?;
+    let v = pflow::debit("seats", load_seats(deps.storage)?, Uint256::from(1u128))?;
     store_seats(deps.storage, v)?;
     // open >= 1 (read)
     // (tests the marking, moves nothing)
     // paused < 1 (inhibitor)
     // (tests the marking, moves nothing)
     // sold += 1 (token)
-    let v = load_sold(deps.storage)?
-        .checked_add(Uint256::from(1u128))
-        .map_err(|_| ContractError::Overflow {
-            state: "sold".into(),
-        })?;
+    let v = pflow::credit("sold", load_sold(deps.storage)?, Uint256::from(1u128))?;
     store_sold(deps.storage, v)?;
     // held[caller] += 1
-    let v = load_held(deps.storage, &caller)?
-        .checked_add(Uint256::from(1u128))
-        .map_err(|_| ContractError::Overflow {
-            state: "held".into(),
-        })?;
+    let v = pflow::credit(
+        "held",
+        load_held(deps.storage, &caller)?,
+        Uint256::from(1u128),
+    )?;
     store_held(deps.storage, &caller, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "buy").add_event(
+    let response = Response::new().add_attribute("action", "buy").add_event(
         Event::new("Buy")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller),
-    ))
+            .add_attribute("caller", caller.clone()),
+    );
+    Ok(response)
 }
 
 /// `buyPair`.
-pub fn execute_buy_pair(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+pub fn execute_buy_pair(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_seats(deps.storage)? < Uint256::from(2u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::InsufficientTokens {
             action: "buyPair".into(),
+            state: "seats".into(),
         });
     }
     if load_open(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::InsufficientTokens {
             action: "buyPair".into(),
+            state: "open".into(),
         });
     }
     if load_paused(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::Inhibited {
             action: "buyPair".into(),
+            state: "paused".into(),
         });
     }
 
     // Arcs: inputs, then outputs.
     // seats -= 2 (token)
-    let v = load_seats(deps.storage)?
-        .checked_sub(Uint256::from(2u128))
-        .map_err(|_| ContractError::NotEnabled {
-            action: "buyPair".into(),
-        })?;
+    let v = pflow::debit("seats", load_seats(deps.storage)?, Uint256::from(2u128))?;
     store_seats(deps.storage, v)?;
     // open >= 1 (read)
     // (tests the marking, moves nothing)
     // paused < 1 (inhibitor)
     // (tests the marking, moves nothing)
     // sold += 2 (token)
-    let v = load_sold(deps.storage)?
-        .checked_add(Uint256::from(2u128))
-        .map_err(|_| ContractError::Overflow {
-            state: "sold".into(),
-        })?;
+    let v = pflow::credit("sold", load_sold(deps.storage)?, Uint256::from(2u128))?;
     store_sold(deps.storage, v)?;
     // held[caller] += 2
-    let v = load_held(deps.storage, &caller)?
-        .checked_add(Uint256::from(2u128))
-        .map_err(|_| ContractError::Overflow {
-            state: "held".into(),
-        })?;
+    let v = pflow::credit(
+        "held",
+        load_held(deps.storage, &caller)?,
+        Uint256::from(2u128),
+    )?;
     store_held(deps.storage, &caller, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "buyPair")
         .add_event(
             Event::new("BuyPair")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller),
-        ))
+                .add_attribute("caller", caller.clone()),
+        );
+    Ok(response)
 }
 
 /// `refund`.
-pub fn execute_refund(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+pub fn execute_refund(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_sold(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::InsufficientTokens {
             action: "refund".into(),
+            state: "sold".into(),
         });
     }
     if load_paused(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::Inhibited {
             action: "refund".into(),
+            state: "paused".into(),
         });
     }
 
     // Arcs: inputs, then outputs.
     // sold -= 1 (token)
-    let v = load_sold(deps.storage)?
-        .checked_sub(Uint256::from(1u128))
-        .map_err(|_| ContractError::NotEnabled {
-            action: "refund".into(),
-        })?;
+    let v = pflow::debit("sold", load_sold(deps.storage)?, Uint256::from(1u128))?;
     store_sold(deps.storage, v)?;
     // paused < 1 (inhibitor)
     // (tests the marking, moves nothing)
     // held[caller] -= 1
-    let v = load_held(deps.storage, &caller)?
-        .checked_sub(Uint256::from(1u128))
-        .map_err(|_| ContractError::Underflow {
-            state: "held".into(),
-        })?;
+    let v = pflow::debit(
+        "held",
+        load_held(deps.storage, &caller)?,
+        Uint256::from(1u128),
+    )?;
     store_held(deps.storage, &caller, v)?;
     // seats += 1 (token)
-    let v = load_seats(deps.storage)?
-        .checked_add(Uint256::from(1u128))
-        .map_err(|_| ContractError::Overflow {
-            state: "seats".into(),
-        })?;
+    let v = pflow::credit("seats", load_seats(deps.storage)?, Uint256::from(1u128))?;
     store_seats(deps.storage, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "refund").add_event(
+    let response = Response::new().add_attribute("action", "refund").add_event(
         Event::new("Refund")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller),
-    ))
+            .add_attribute("caller", caller.clone()),
+    );
+    Ok(response)
 }
 
 /// `pause`.
-pub fn execute_pause(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+pub fn execute_pause(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_paused(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::Inhibited {
             action: "pause".into(),
+            state: "paused".into(),
         });
     }
 
@@ -252,96 +240,127 @@ pub fn execute_pause(deps: DepsMut, info: MessageInfo) -> Result<Response, Contr
     // paused < 1 (inhibitor)
     // (tests the marking, moves nothing)
     // paused += 1 (token)
-    let v = load_paused(deps.storage)?
-        .checked_add(Uint256::from(1u128))
-        .map_err(|_| ContractError::Overflow {
-            state: "paused".into(),
-        })?;
+    let v = pflow::credit("paused", load_paused(deps.storage)?, Uint256::from(1u128))?;
     store_paused(deps.storage, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "pause").add_event(
+    let response = Response::new().add_attribute("action", "pause").add_event(
         Event::new("Pause")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller),
-    ))
+            .add_attribute("caller", caller.clone()),
+    );
+    Ok(response)
 }
 
 /// `resume`.
-pub fn execute_resume(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+pub fn execute_resume(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_paused(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::InsufficientTokens {
             action: "resume".into(),
+            state: "paused".into(),
         });
     }
 
     // Arcs: inputs, then outputs.
     // paused -= 1 (token)
-    let v = load_paused(deps.storage)?
-        .checked_sub(Uint256::from(1u128))
-        .map_err(|_| ContractError::NotEnabled {
-            action: "resume".into(),
-        })?;
+    let v = pflow::debit("paused", load_paused(deps.storage)?, Uint256::from(1u128))?;
     store_paused(deps.storage, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "resume").add_event(
+    let response = Response::new().add_attribute("action", "resume").add_event(
         Event::new("Resume")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller),
-    ))
+            .add_attribute("caller", caller.clone()),
+    );
+    Ok(response)
 }
 
 /// `give`: guard `held[caller] >= 1 && to != caller && to != address(0)`.
 pub fn execute_give(
     deps: DepsMut,
+    _env: Env,
     info: MessageInfo,
     to: String,
 ) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-    let to = valid_addr(deps.api, to)?;
 
-    // Guard, one check per && clause.
+    // The message is well formed.
+    let to = pflow::valid_addr(deps.api, "to", to)?;
+
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
     let st: &dyn Storage = deps.storage;
-    if !(load_held(st, &caller)? >= Uint256::from(1u128)) {
-        return Err(guard_failed("give", 0, "held[caller] >= 1"));
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("give", 1, "held[caller] >= 1"),
+            2 => guard_failed("give", 2, "to != caller"),
+            3 => guard_failed("give", 3, "to != address(0)"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: held[caller] >= 1
+    match pflow::clause(pflow::ge(read_held(st, Ok(caller.clone())), Ok(1i64)))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
     }
-    if !(to != caller) {
-        return Err(guard_failed("give", 1, "to != caller"));
+    // 2: to != caller
+    match pflow::clause(pflow::ne(Ok(to.clone()), Ok(caller.clone())))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(2, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((2, e));
+        }
     }
-    if to.is_empty() {
-        return Err(guard_failed("give", 2, "to != address(0)"));
+    // 3: to != address(0)
+    match pflow::clause(pflow::ne(Ok(to.clone()), Ok(String::new())))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(3, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((3, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "give".into(),
+            detail,
+        });
     }
 
     // Arcs: inputs, then outputs.
     // held[caller] -= 1
-    let v = load_held(deps.storage, &caller)?
-        .checked_sub(Uint256::from(1u128))
-        .map_err(|_| ContractError::Underflow {
-            state: "held".into(),
-        })?;
+    let v = pflow::debit(
+        "held",
+        load_held(deps.storage, &caller)?,
+        Uint256::from(1u128),
+    )?;
     store_held(deps.storage, &caller, v)?;
     // held[to] += 1
-    let v = load_held(deps.storage, &to)?
-        .checked_add(Uint256::from(1u128))
-        .map_err(|_| ContractError::Overflow {
-            state: "held".into(),
-        })?;
+    let v = pflow::credit("held", load_held(deps.storage, &to)?, Uint256::from(1u128))?;
     store_held(deps.storage, &to, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new().add_attribute("action", "give").add_event(
+    let response = Response::new().add_attribute("action", "give").add_event(
         Event::new("Give")
             .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller)
-            .add_attribute("to", to),
-    ))
+            .add_attribute("caller", caller.clone())
+            .add_attribute("to", to.clone()),
+    );
+    Ok(response)
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
@@ -352,7 +371,6 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             name: MODEL_NAME.into(),
             version: MODEL_VERSION.into(),
             cid: MODEL_CID.into(),
-            admin: ADMIN.load(deps.storage)?,
         }),
         QueryMsg::Seats {} => to_json_binary(&load_seats(deps.storage)?),
         QueryMsg::Sold {} => to_json_binary(&load_sold(deps.storage)?),
@@ -362,7 +380,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     }
 }
 
-/// Every state's non-default entries.
+/// Every state's non-zero entries.
 fn marking(deps: Deps) -> StdResult<MarkingResponse> {
     let mut states = Vec::new();
     let mut entries = Vec::new();

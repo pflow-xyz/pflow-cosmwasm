@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-ownable",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_ownable",
+  "model": {
+    "cid": "cid:05547330c119de3632bf910741d98777a0215e1e309e4f40f424d418f3e906ae",
+    "name": "Ownable",
+    "version": "1.0.0"
+  },
+  "reply": false,
+  "wasm": "pflow_ownable.wasm"
+}

@@ -10,39 +10,36 @@ use crate::error::ContractError;
 use crate::msg::{
     Entry, ExecuteMsg, InstantiateMsg, MarkingResponse, ModelResponse, QueryMsg, StateEntries,
 };
-use crate::state::{load_count, store_count, ADMIN, COUNT, SEQ};
+use crate::pflow;
+use crate::state::{load_count, read_count, store_count, COUNT, SEQ};
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
+/// Deploys the net at its initial marking, the genesis parameters
+/// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
     deps: DepsMut,
     _env: Env,
-    info: MessageInfo,
-    msg: InstantiateMsg,
+    _info: MessageInfo,
+    _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    let admin = match msg.admin {
-        Some(a) => deps.api.addr_validate(&a)?.into_string(),
-        None => info.sender.into_string(),
-    };
-    ADMIN.save(deps.storage, &admin)?;
     SEQ.save(deps.storage, &0)?;
     store_count(deps.storage, Uint256::from(100u128))?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
-        .add_attribute("admin", admin)
         .add_attribute("pflow_cid", MODEL_CID))
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn execute(
     deps: DepsMut,
-    _env: Env,
+    env: Env,
     info: MessageInfo,
     msg: ExecuteMsg,
 ) -> Result<Response, ContractError> {
     match msg {
-        ExecuteMsg::Increment {} => execute_increment(deps, info),
-        ExecuteMsg::Decrement {} => execute_decrement(deps, info),
+        ExecuteMsg::Increment {} => execute_increment(deps, env, info),
+        ExecuteMsg::Decrement {} => execute_decrement(deps, env, info),
     }
 }
 
@@ -55,64 +52,87 @@ fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
 }
 
 /// `increment`.
-pub fn execute_increment(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+pub fn execute_increment(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
 
     // Arcs: inputs, then outputs.
     // count += 1 (token)
-    let v = load_count(deps.storage)?
-        .checked_add(Uint256::from(1u128))
-        .map_err(|_| ContractError::Overflow {
-            state: "count".into(),
-        })?;
+    let v = pflow::credit("count", load_count(deps.storage)?, Uint256::from(1u128))?;
     store_count(deps.storage, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "increment")
         .add_event(
             Event::new("Increment")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller),
-        ))
+                .add_attribute("caller", caller.clone()),
+        );
+    Ok(response)
 }
 
 /// `decrement`: guard `count > 0`.
-pub fn execute_decrement(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+pub fn execute_decrement(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+) -> Result<Response, ContractError> {
     let caller = info.sender.to_string();
-
-    // Guard, one check per && clause.
-    let st: &dyn Storage = deps.storage;
-    if !(load_count(st)? > Uint256::from(0u128)) {
-        return Err(guard_failed("decrement", 0, "count > 0"));
-    }
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_count(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::NotEnabled {
+        return Err(ContractError::InsufficientTokens {
             action: "decrement".into(),
+            state: "count".into(),
+        });
+    }
+
+    // Guard, one check per && clause, as CEL: false wins over an error,
+    // and the refusal is the first clause that does not hold (an earlier
+    // one with no value counts), as pflow's firing rule names it.
+    let st: &dyn Storage = deps.storage;
+    let mut guard_error: Option<(u32, String)> = None;
+    let fail = |clause: u32| -> ContractError {
+        match clause {
+            1 => guard_failed("decrement", 1, "count > 0"),
+            _ => unreachable!("no clause {clause}"),
+        }
+    };
+    // 1: count > 0
+    match pflow::clause(pflow::gt(read_count(st), Ok(0i64)))? {
+        Ok(true) => {}
+        Ok(false) => return Err(fail(guard_error.as_ref().map_or(1, |(j, _)| *j))),
+        Err(e) => {
+            guard_error.get_or_insert((1, e));
+        }
+    }
+    if let Some((_, detail)) = guard_error {
+        return Err(ContractError::GuardError {
+            action: "decrement".into(),
+            detail,
         });
     }
 
     // Arcs: inputs, then outputs.
     // count -= 1 (token)
-    let v = load_count(deps.storage)?
-        .checked_sub(Uint256::from(1u128))
-        .map_err(|_| ContractError::NotEnabled {
-            action: "decrement".into(),
-        })?;
+    let v = pflow::debit("count", load_count(deps.storage)?, Uint256::from(1u128))?;
     store_count(deps.storage, v)?;
 
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", "decrement")
         .add_event(
             Event::new("Decrement")
                 .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller),
-        ))
+                .add_attribute("caller", caller.clone()),
+        );
+    Ok(response)
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
@@ -123,13 +143,12 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             name: MODEL_NAME.into(),
             version: MODEL_VERSION.into(),
             cid: MODEL_CID.into(),
-            admin: ADMIN.load(deps.storage)?,
         }),
         QueryMsg::Count {} => to_json_binary(&load_count(deps.storage)?),
     }
 }
 
-/// Every state's non-default entries.
+/// Every state's non-zero entries.
 fn marking(deps: Deps) -> StdResult<MarkingResponse> {
     let mut states = Vec::new();
     let mut entries = Vec::new();

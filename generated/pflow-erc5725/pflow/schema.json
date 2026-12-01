@@ -1,0 +1,906 @@
+{
+  "name": "ERC5725",
+  "version": "1.0.0",
+  "states": [
+    {
+      "id": "owner",
+      "initial": "$initialOwner",
+      "type": "address",
+      "exported": true
+    },
+    {
+      "id": "payoutBalances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "payoutSupply",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "owners",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "balances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "tokenApprovals",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "operatorApprovals",
+      "type": "map[address]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "schedules",
+      "type": "map[uint256]VestingSchedule",
+      "exported": true
+    },
+    {
+      "id": "claimed",
+      "type": "map[uint256]uint256",
+      "exported": true
+    },
+    {
+      "id": "creators",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "totalLocked",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "nextTokenId",
+      "initial": 1,
+      "type": "uint256",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "transferOwnership",
+      "guard": "newOwner != address(0)",
+      "event_id": "OwnershipTransferred",
+      "event_bindings": {
+        "newOwner": "newOwner",
+        "previousOwner": "caller"
+      },
+      "access": "onlyOwner",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "OwnableInvalidOwner",
+          "args": [
+            "address(0)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "renounceOwnership",
+      "event_id": "OwnershipTransferred",
+      "event_bindings": {
+        "newOwner": "address(0)",
+        "previousOwner": "caller"
+      },
+      "access": "onlyOwner"
+    },
+    {
+      "id": "transferFrom",
+      "guard": "to != address(0) && owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "from",
+        "to": "to",
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "owners[tokenId]"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "safeTransferFrom",
+      "guard": "to != address(0) && owners[tokenId] != address(0) && (caller == owners[tokenId] || tokenApprovals[tokenId] == caller || operatorApprovals[owners[tokenId]][caller]) && owners[tokenId] == from && receiverAccepted",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "from",
+        "to": "to",
+        "tokenId": "tokenId"
+      },
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, from, tokenId, data) == IERC721Receiver.onERC721Received.selector"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC721InsufficientApproval",
+          "args": [
+            "caller",
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC721IncorrectOwner",
+          "args": [
+            "from",
+            "tokenId",
+            "owners[tokenId]"
+          ]
+        },
+        {
+          "clause": 5,
+          "error": "ERC721InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "approve",
+      "guard": "owners[tokenId] != address(0) && (owners[tokenId] == caller || operatorApprovals[owners[tokenId]][caller])",
+      "event_id": "Approval",
+      "event_bindings": {
+        "approved": "to",
+        "owner": "owners[tokenId]",
+        "tokenId": "tokenId"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721NonexistentToken",
+          "args": [
+            "tokenId"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC721InvalidApprover",
+          "args": [
+            "caller"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "setApprovalForAll",
+      "guard": "operator != address(0)",
+      "event_id": "ApprovalForAll",
+      "event_bindings": {
+        "approved": "approved",
+        "operator": "operator",
+        "owner": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC721InvalidOperator",
+          "args": [
+            "operator"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "create",
+      "guard": "tokenId == nextTokenId && beneficiary != address(0) && total > 0 && schedule.total == total && schedule.end > schedule.start && schedule.revokedAt == 0",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "address(0)",
+        "to": "beneficiary",
+        "tokenId": "tokenId"
+      }
+    },
+    {
+      "id": "claim",
+      "guard": "owners[tokenId] == caller && vestedAmount <= schedules[tokenId].total && vestedAmount > claimed[tokenId] && claimAmount == vestedAmount - claimed[tokenId]",
+      "event_id": "PayoutClaimed",
+      "event_bindings": {
+        "claimAmount": "claimAmount",
+        "recipient": "caller",
+        "tokenId": "tokenId"
+      },
+      "bindings": [
+        {
+          "name": "vestedAmount",
+          "type": "uint256",
+          "source": "view",
+          "call": "vestedPayout(tokenId) = revokedAt != 0 ? total : now < start ? 0 : now >= end ? total : total * (now - start) / (end - start), over schedules[tokenId] at block time now"
+        }
+      ]
+    },
+    {
+      "id": "revoke",
+      "guard": "creators[tokenId] == caller && schedules[tokenId].revocable && schedules[tokenId].revokedAt == 0 && now > 0 && vestedAmount <= schedules[tokenId].total && vestedAmount >= claimed[tokenId] && unvestedAmount == schedules[tokenId].total - vestedAmount && revoked.total == vestedAmount && revoked.start == schedules[tokenId].start && revoked.end == schedules[tokenId].end && !revoked.revocable && revoked.revokedAt == now",
+      "bindings": [
+        {
+          "name": "now",
+          "type": "uint256",
+          "source": "clock",
+          "call": "block.timestamp"
+        },
+        {
+          "name": "vestedAmount",
+          "type": "uint256",
+          "source": "view",
+          "call": "vestedPayout(tokenId) = revokedAt != 0 ? total : now < start ? 0 : now >= end ? total : total * (now - start) / (end - start), over schedules[tokenId] at block time now"
+        }
+      ]
+    },
+    {
+      "id": "burn",
+      "guard": "from != address(0) && from == caller && owners[tokenId] == from && claimed[tokenId] >= schedules[tokenId].total && claimedAmount == claimed[tokenId]",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "from",
+        "to": "address(0)",
+        "tokenId": "tokenId"
+      }
+    },
+    {
+      "id": "fundPayout",
+      "guard": "to != address(0)",
+      "access": "onlyOwner"
+    }
+  ],
+  "arcs": [
+    {
+      "source": "owner",
+      "target": "transferOwnership"
+    },
+    {
+      "source": "transferOwnership",
+      "target": "owner",
+      "value": "newOwner"
+    },
+    {
+      "source": "owner",
+      "target": "renounceOwnership"
+    },
+    {
+      "source": "owners",
+      "target": "transferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "transferFrom",
+      "target": "owners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "tokenApprovals",
+      "target": "transferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "transferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "transferFrom",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "owners",
+      "target": "safeTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "safeTransferFrom",
+      "target": "owners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "tokenApprovals",
+      "target": "safeTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "safeTransferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "safeTransferFrom",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "tokenApprovals",
+      "target": "approve",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "approve",
+      "target": "tokenApprovals",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "operatorApprovals",
+      "target": "setApprovalForAll",
+      "keys": [
+        "caller",
+        "operator"
+      ]
+    },
+    {
+      "source": "setApprovalForAll",
+      "target": "operatorApprovals",
+      "keys": [
+        "caller",
+        "operator"
+      ],
+      "value": "approved"
+    },
+    {
+      "source": "payoutBalances",
+      "target": "create",
+      "keys": [
+        "caller"
+      ],
+      "value": "total"
+    },
+    {
+      "source": "create",
+      "target": "totalLocked",
+      "value": "total"
+    },
+    {
+      "source": "create",
+      "target": "schedules",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "schedule"
+    },
+    {
+      "source": "create",
+      "target": "owners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "beneficiary"
+    },
+    {
+      "source": "create",
+      "target": "balances",
+      "keys": [
+        "beneficiary"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "create",
+      "target": "creators",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "caller"
+    },
+    {
+      "source": "create",
+      "target": "nextTokenId",
+      "value": "1"
+    },
+    {
+      "source": "claim",
+      "target": "claimed",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "claimAmount"
+    },
+    {
+      "source": "totalLocked",
+      "target": "claim",
+      "value": "claimAmount"
+    },
+    {
+      "source": "claim",
+      "target": "payoutBalances",
+      "keys": [
+        "caller"
+      ],
+      "value": "claimAmount"
+    },
+    {
+      "source": "schedules",
+      "target": "revoke",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "revoke",
+      "target": "schedules",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "revoked"
+    },
+    {
+      "source": "totalLocked",
+      "target": "revoke",
+      "value": "unvestedAmount"
+    },
+    {
+      "source": "revoke",
+      "target": "payoutBalances",
+      "keys": [
+        "caller"
+      ],
+      "value": "unvestedAmount"
+    },
+    {
+      "source": "owners",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "tokenApprovals",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "burn",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "schedules",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "claimed",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "claimedAmount"
+    },
+    {
+      "source": "creators",
+      "target": "burn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "fundPayout",
+      "target": "payoutBalances",
+      "keys": [
+        "to"
+      ],
+      "value": "amount"
+    },
+    {
+      "source": "fundPayout",
+      "target": "payoutSupply",
+      "value": "amount"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "ownership",
+      "expr": "forall t: owners[t] != address(0) => balances[owners[t]] >= 1"
+    },
+    {
+      "id": "supply",
+      "expr": "count(owners) == sum(balances)"
+    },
+    {
+      "id": "claimedWithinTotal",
+      "expr": "forall t: claimed[t] <= schedules[t].total"
+    },
+    {
+      "id": "locked",
+      "expr": "sum(payoutBalances) + totalLocked == payoutSupply"
+    }
+  ],
+  "events": [
+    {
+      "id": "OwnershipTransferred",
+      "signature": "OwnershipTransferred(address,address)",
+      "parameters": [
+        {
+          "name": "previousOwner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "newOwner",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "Transfer",
+      "signature": "Transfer(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "Approval",
+      "signature": "Approval(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "approved",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "ApprovalForAll",
+      "signature": "ApprovalForAll(address,address,bool)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "operator",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "approved",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "id": "PayoutClaimed",
+      "signature": "PayoutClaimed(uint256,address,uint256)",
+      "parameters": [
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        },
+        {
+          "name": "recipient",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "claimAmount",
+          "type": "uint256"
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "id": "OwnableUnauthorizedAccount",
+      "signature": "OwnableUnauthorizedAccount(address)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "OwnableInvalidOwner",
+      "signature": "OwnableInvalidOwner(address)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidOwner",
+      "signature": "ERC721InvalidOwner(address)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721NonexistentToken",
+      "signature": "ERC721NonexistentToken(uint256)",
+      "parameters": [
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC721IncorrectOwner",
+      "signature": "ERC721IncorrectOwner(address,uint256,address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        },
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidSender",
+      "signature": "ERC721InvalidSender(address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidReceiver",
+      "signature": "ERC721InvalidReceiver(address)",
+      "parameters": [
+        {
+          "name": "receiver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InsufficientApproval",
+      "signature": "ERC721InsufficientApproval(address,uint256)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address"
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidApprover",
+      "signature": "ERC721InvalidApprover(address)",
+      "parameters": [
+        {
+          "name": "approver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidOperator",
+      "signature": "ERC721InvalidOperator(address)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address"
+        }
+      ]
+    }
+  ],
+  "types": [
+    {
+      "name": "VestingSchedule",
+      "fields": [
+        {
+          "name": "total",
+          "type": "uint256"
+        },
+        {
+          "name": "start",
+          "type": "uint256"
+        },
+        {
+          "name": "end",
+          "type": "uint256"
+        },
+        {
+          "name": "revocable",
+          "type": "bool"
+        },
+        {
+          "name": "revokedAt",
+          "type": "uint256"
+        }
+      ]
+    }
+  ],
+  "genesis": [
+    {
+      "name": "initialOwner",
+      "type": "address"
+    },
+    {
+      "name": "name",
+      "type": "string"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "baseURI",
+      "type": "string"
+    }
+  ],
+  "views": [
+    {
+      "name": "name",
+      "returns": "string",
+      "value": "$name"
+    },
+    {
+      "name": "symbol",
+      "returns": "string",
+      "value": "$symbol"
+    },
+    {
+      "name": "tokenURI",
+      "params": [
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ],
+      "returns": "string",
+      "value": "concat($baseURI, tokenId)",
+      "require": "owners[tokenId] != address(0)",
+      "error": {
+        "clause": 1,
+        "error": "ERC721NonexistentToken",
+        "args": [
+          "tokenId"
+        ]
+      }
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IERC721",
+      "id": "0x80ac58cd"
+    },
+    {
+      "name": "IERC721Metadata",
+      "id": "0x5b5e139f"
+    }
+  ]
+}

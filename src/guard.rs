@@ -17,12 +17,14 @@
 //! [`crate::reference`] evaluates the same tree against a pflow marking, so a
 //! guard cannot mean one thing in the contract and another in the reference.
 //!
-//! Translated: identifiers, unsigned integer literals, `true`/`false`,
-//! indexing `m[k]`, calls (only `address(0)` is typed), unary `!`, and
-//! `|| && == != < <= > >= + - *`. Refused, as by go-pflow's Solidity backend:
-//! `/` and `%` (go-pflow's evaluator divides as float64, a contract as
-//! integers), fractional literals, unary minus (a `uint256` has no
-//! negatives), string literals, and field access (no struct states).
+//! Translated: identifiers, integer literals, string literals (a role's
+//! bytes32 id), `true`/`false`, indexing `m[k]`, struct fields `s.f`,
+//! `address(n)`, `len(x)`, the ACL built-ins `hasRole(r, a)` and
+//! `getRoleAdmin(r)` (desugared by `pflow_tokenmodel::acl`), unary `!` and
+//! `-`, and `|| && == != < <= > >= + - * / %`, with CEL's int64 semantics
+//! (pflow_tokenmodel::firing::eval). Refused: fractional literals (guards
+//! compute in integers) and any other function (contract code, not net
+//! state).
 
 use std::fmt;
 
@@ -42,21 +44,14 @@ pub fn parse(src: &str) -> Result<Node, Error> {
             return;
         }
         refusal = match n {
-            Node::Binary { op, .. } if op == "/" || op == "%" => Some(format!(
-                "operator {op} is not translated: go-pflow's guard divides as float64, a contract as integers"
-            )),
-            Node::Unary { op, .. } if op == "-" => {
-                Some("unary minus: a contract's uint256 has no negatives".into())
-            }
             Node::Float(v) => Some(format!(
-                "fractional literal {v}: a contract's uint256 has none"
+                "fractional literal {v}: guards compute in integers"
             )),
-            Node::Str(s) => Some(format!(
-                "string literal {s:?}: no state holds a string"
-            )),
-            Node::Field { field, .. } => Some(format!(
-                "field access .{field} is not translated (no struct states)"
-            )),
+            Node::Call { func, args } => match (func.as_str(), args.as_slice()) {
+                ("address", [Node::Number(n)]) if *n >= 0 => None,
+                ("len", [_]) | ("hasRole", [_, _]) | ("getRoleAdmin", [_]) => None,
+                _ => Some(format!("function {func}() is not translated")),
+            },
             _ => None,
         };
     });
@@ -93,12 +88,6 @@ pub fn index_chain(e: &Node) -> Option<(&str, Vec<&Node>)> {
         }
         _ => None,
     }
-}
-
-/// An integer literal's value. [`parse`] admits no negative literal (the
-/// shared parser reads a leading `-` as unary minus, which is refused).
-pub fn int(n: i64) -> u128 {
-    u128::try_from(n).expect("guard integer literals are non-negative")
 }
 
 /// True for the comparison operators.
@@ -218,12 +207,11 @@ mod tests {
 
     #[test]
     fn refuses_what_a_contract_computes_differently() {
-        assert!(parse("a / 2 > b").is_err());
-        assert!(parse("a % 2 == 0").is_err());
+        assert!(parse("a / 2 > b").is_ok());
+        assert!(parse("s.total > 0").is_ok());
+        assert!(parse("hasRole(r, a) && getRoleAdmin(r) == x").is_ok());
         assert!(parse("a > 1.5").is_err());
-        assert!(parse("s.total > 0").is_err());
-        assert!(parse("-a < 1").is_err());
-        assert!(parse("name == \"x\"").is_err());
+        assert!(parse("maxWithdraw(owner) >= a").is_err());
     }
 
     #[test]

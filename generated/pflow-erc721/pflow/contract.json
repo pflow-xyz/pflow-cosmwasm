@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-erc721",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_erc721",
+  "model": {
+    "cid": "cid:db66138be37cd8cd0cb15f7096a30425074d3ed2b9ddcbc2c1213823952aee57",
+    "name": "ERC721",
+    "version": "1.0.0"
+  },
+  "reply": true,
+  "wasm": "pflow_erc721.wasm"
+}

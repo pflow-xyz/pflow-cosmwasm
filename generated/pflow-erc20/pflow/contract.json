@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-erc20",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_erc20",
+  "model": {
+    "cid": "cid:8792444c70493260ca0ee4dc61aac00f4dd2d134c1cc53f240fa22d8a3ac6214",
+    "name": "ERC20",
+    "version": "1.0.0"
+  },
+  "reply": false,
+  "wasm": "pflow_erc20.wasm"
+}

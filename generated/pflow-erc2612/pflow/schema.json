@@ -1,0 +1,714 @@
+{
+  "name": "ERC2612",
+  "version": "1.0.0",
+  "states": [
+    {
+      "id": "roles",
+      "initial": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": {
+          "$defaultAdmin": true
+        },
+        "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6": {
+          "$minter": true
+        }
+      },
+      "type": "map[bytes32]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "roleAdmin",
+      "type": "map[bytes32]bytes32",
+      "exported": true
+    },
+    {
+      "id": "totalSupply",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "balances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "allowances",
+      "type": "map[address]map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "nonces",
+      "type": "map[address]uint256",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "grantRole",
+      "guard": "!hasRole(role, account)",
+      "event_id": "RoleGranted",
+      "event_bindings": {
+        "account": "account",
+        "role": "role",
+        "sender": "caller"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "revokeRole",
+      "guard": "hasRole(role, account)",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "account",
+        "role": "role",
+        "sender": "caller"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "renounceRole",
+      "guard": "callerConfirmation == caller && hasRole(role, callerConfirmation)",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "callerConfirmation",
+        "role": "role",
+        "sender": "caller"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "AccessControlBadConfirmation"
+        }
+      ]
+    },
+    {
+      "id": "transfer",
+      "guard": "to != address(0) && balances[caller] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "caller",
+        "to": "to",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "caller",
+            "balances[caller]",
+            "value"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "approve",
+      "guard": "spender != address(0) && current == allowances[caller][spender]",
+      "event_id": "Approval",
+      "event_bindings": {
+        "owner": "caller",
+        "spender": "spender",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidSpender",
+          "args": [
+            "spender"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transferFrom",
+      "guard": "allowances[from][caller] >= value && from != address(0) && to != address(0) && balances[from] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "from",
+        "to": "to",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InsufficientAllowance",
+          "args": [
+            "caller",
+            "allowances[from][caller]",
+            "value"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC20InvalidApprover",
+          "args": [
+            "from"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "from",
+            "balances[from]",
+            "value"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mint",
+      "guard": "to != address(0)",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "address(0)",
+        "to": "to",
+        "value": "amount"
+      },
+      "access": "onlyRole(MINTER_ROLE)",
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InvalidReceiver",
+          "args": [
+            "to"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "burn",
+      "guard": "balances[caller] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "caller",
+        "to": "address(0)",
+        "value": "value"
+      },
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC20InsufficientBalance",
+          "args": [
+            "caller",
+            "balances[caller]",
+            "value"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "permit",
+      "guard": "now <= deadline && signer == owner && owner != address(0) && spender != address(0) && current == allowances[owner][spender]",
+      "event_id": "Approval",
+      "event_bindings": {
+        "owner": "owner",
+        "spender": "spender",
+        "value": "value"
+      },
+      "bindings": [
+        {
+          "name": "now",
+          "type": "uint256",
+          "source": "clock",
+          "call": "block.timestamp"
+        },
+        {
+          "name": "signer",
+          "type": "address",
+          "source": "signature",
+          "call": "ecrecover(EIP-712 digest of Permit(owner, spender, value, nonces[owner], deadline), v, r, s), address(0) for a malformed signature or an s in the upper half"
+        }
+      ],
+      "errors": [
+        {
+          "clause": 1,
+          "error": "ERC2612ExpiredSignature",
+          "args": [
+            "deadline"
+          ]
+        },
+        {
+          "clause": 2,
+          "error": "ERC2612InvalidSigner",
+          "args": [
+            "signer",
+            "owner"
+          ]
+        },
+        {
+          "clause": 3,
+          "error": "ERC20InvalidApprover",
+          "args": [
+            "owner"
+          ]
+        },
+        {
+          "clause": 4,
+          "error": "ERC20InvalidSpender",
+          "args": [
+            "spender"
+          ]
+        }
+      ]
+    }
+  ],
+  "arcs": [
+    {
+      "source": "grantRole",
+      "target": "roles",
+      "keys": [
+        "role",
+        "account"
+      ],
+      "value": "true"
+    },
+    {
+      "source": "roles",
+      "target": "revokeRole",
+      "keys": [
+        "role",
+        "account"
+      ]
+    },
+    {
+      "source": "roles",
+      "target": "renounceRole",
+      "keys": [
+        "role",
+        "callerConfirmation"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "transfer",
+      "keys": [
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "transfer",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "allowances",
+      "target": "approve",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "current"
+    },
+    {
+      "source": "approve",
+      "target": "allowances",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "allowances",
+      "target": "transferFrom",
+      "keys": [
+        "from",
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "balances",
+      "target": "transferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "transferFrom",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "mint",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "amount"
+    },
+    {
+      "source": "mint",
+      "target": "totalSupply",
+      "value": "amount"
+    },
+    {
+      "source": "balances",
+      "target": "burn",
+      "keys": [
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "totalSupply",
+      "target": "burn",
+      "value": "value"
+    },
+    {
+      "source": "permit",
+      "target": "nonces",
+      "keys": [
+        "owner"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "allowances",
+      "target": "permit",
+      "keys": [
+        "owner",
+        "spender"
+      ],
+      "value": "current"
+    },
+    {
+      "source": "permit",
+      "target": "allowances",
+      "keys": [
+        "owner",
+        "spender"
+      ],
+      "value": "value"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "conservation",
+      "expr": "sum(balances) == totalSupply"
+    },
+    {
+      "id": "non_negative",
+      "expr": "forall a: balances[a] >= 0"
+    }
+  ],
+  "events": [
+    {
+      "id": "RoleGranted",
+      "signature": "RoleGranted(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleRevoked",
+      "signature": "RoleRevoked(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleAdminChanged",
+      "signature": "RoleAdminChanged(bytes32,bytes32,bytes32)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "previousAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "newAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "Transfer",
+      "signature": "Transfer(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "Approval",
+      "signature": "Approval(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "spender",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "id": "AccessControlUnauthorizedAccount",
+      "signature": "AccessControlUnauthorizedAccount(address,bytes32)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "neededRole",
+          "type": "bytes32"
+        }
+      ]
+    },
+    {
+      "id": "AccessControlBadConfirmation",
+      "signature": "AccessControlBadConfirmation()",
+      "parameters": []
+    },
+    {
+      "id": "ERC20InsufficientBalance",
+      "signature": "ERC20InsufficientBalance(address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        },
+        {
+          "name": "balance",
+          "type": "uint256"
+        },
+        {
+          "name": "needed",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidReceiver",
+      "signature": "ERC20InvalidReceiver(address)",
+      "parameters": [
+        {
+          "name": "receiver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidSender",
+      "signature": "ERC20InvalidSender(address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidSpender",
+      "signature": "ERC20InvalidSpender(address)",
+      "parameters": [
+        {
+          "name": "spender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidApprover",
+      "signature": "ERC20InvalidApprover(address)",
+      "parameters": [
+        {
+          "name": "approver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InsufficientAllowance",
+      "signature": "ERC20InsufficientAllowance(address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "spender",
+          "type": "address"
+        },
+        {
+          "name": "allowance",
+          "type": "uint256"
+        },
+        {
+          "name": "needed",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC2612ExpiredSignature",
+      "signature": "ERC2612ExpiredSignature(uint256)",
+      "parameters": [
+        {
+          "name": "deadline",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC2612InvalidSigner",
+      "signature": "ERC2612InvalidSigner(address,address)",
+      "parameters": [
+        {
+          "name": "signer",
+          "type": "address"
+        },
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "name": "DEFAULT_ADMIN_ROLE",
+      "id": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "MINTER_ROLE",
+      "id": "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6"
+    }
+  ],
+  "genesis": [
+    {
+      "name": "defaultAdmin",
+      "type": "address"
+    },
+    {
+      "name": "minter",
+      "type": "address"
+    },
+    {
+      "name": "name",
+      "type": "string"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "decimals",
+      "type": "uint8"
+    }
+  ],
+  "genesis_events": [
+    {
+      "event": "RoleAdminChanged",
+      "bindings": {
+        "newAdminRole": "DEFAULT_ADMIN_ROLE",
+        "previousAdminRole": "DEFAULT_ADMIN_ROLE",
+        "role": "MINTER_ROLE"
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "name",
+      "returns": "string",
+      "value": "$name"
+    },
+    {
+      "name": "symbol",
+      "returns": "string",
+      "value": "$symbol"
+    },
+    {
+      "name": "decimals",
+      "returns": "uint8",
+      "value": "$decimals"
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "IERC165",
+      "id": "0x01ffc9a7"
+    },
+    {
+      "name": "IAccessControl",
+      "id": "0x7965db0b"
+    }
+  ]
+}
