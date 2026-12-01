@@ -5,12 +5,14 @@
       "id": "ready",
       "kind": "token",
       "initial": 2,
-      "type": "int"
+      "type": "int",
+      "capacity": 3
     },
     {
       "id": "done",
       "kind": "token",
-      "type": "int"
+      "type": "int",
+      "capacity": 3
     },
     {
       "id": "lock",

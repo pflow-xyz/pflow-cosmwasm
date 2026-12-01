@@ -48,6 +48,8 @@ pub trait Chain {
     fn genesis_events(&self) -> Vec<Event>;
     /// Writes raw entries into the contract's storage.
     fn write_storage(&mut self, kv: &[(Vec<u8>, Vec<u8>)]);
+    /// Removes raw entries from the contract's storage.
+    fn remove_storage(&mut self, keys: &[Vec<u8>]);
 }
 
 /// The contract's address in every harness chain.
@@ -247,6 +249,14 @@ impl Chain for MultiTest {
         let mut st = self.app.contract_storage_mut(&addr);
         for (k, v) in kv {
             st.set(k, v);
+        }
+    }
+
+    fn remove_storage(&mut self, keys: &[Vec<u8>]) {
+        let addr = self.addr.clone();
+        let mut st = self.app.contract_storage_mut(&addr);
+        for k in keys {
+            st.remove(k);
         }
     }
 }

@@ -80,7 +80,10 @@ pub fn refusal(text: &str) -> Refusal {
             ..last("unknown_transition")
         };
     }
-    if text.contains("Error parsing into type") || text.contains("invalid type") {
+    if text.contains("Error parsing into type")
+        || text.contains("invalid type")
+        || text.contains("kind: Parsing")
+    {
         return last("malformed_bindings");
     }
     last("other")

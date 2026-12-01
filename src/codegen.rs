@@ -1061,6 +1061,13 @@ fn msg_rs(ir: &Ir) -> String {
         } else {
             let _ = writeln!(exec, "    {} {{", camel(&a.id));
             for p in &a.params {
+                if a.default_true.contains(&p.name) {
+                    let _ = writeln!(
+                        exec,
+                        "        /// Optional: `true` when left out, as pflow reads a value-less\n        /// bool arc with no `{}` binding.\n        #[serde(default = \"yes\")]",
+                        p.name
+                    );
+                }
                 let _ = writeln!(exec, "        {}: {},", snake(&p.name), val_ty(ir, p.ty));
             }
             for f in extra {
@@ -1258,6 +1265,11 @@ pub struct ModelResponse {{
 }}
 "#
     );
+    let body = if ir.actions.iter().any(|a| !a.default_true.is_empty()) {
+        format!("{body}\nfn yes() -> bool {{\n    true\n}}\n")
+    } else {
+        body
+    };
     let scan = body.replace("cosmwasm_std::Uint256", "");
     format!(
         "{}\nuse cosmwasm_schema::{{cw_serde, QueryResponses}};\n{}{}",
@@ -2501,6 +2513,7 @@ fn synthetic_action(id: &str, params: Vec<crate::ir::Param>) -> ActionIr {
         clause_texts: Vec::new(),
         clause_errors: Vec::new(),
         emits: Vec::new(),
+        default_true: Vec::new(),
         params,
         effects: Vec::new(),
         access: crate::ir::Access::Anyone,

@@ -4,22 +4,42 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "The generated contracts against pflow-cel's conformance vectors, in cw-multi-test"
+description = "The generated contracts against pflow-cel's conformance vectors in cw-multi-test, and the ontology's realizations manifest written from the verdicts"
 
 [dependencies]
+# pflow-rs by exact git rev: the same rev as the generator's.
+pflow-tokenmodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "80a055fdef308c4f6d0911fd26fabc888f2d02de" }
+pflow-contract-manifest = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "80a055fdef308c4f6d0911fd26fabc888f2d02de" }
+pflow-cosmwasm = { path = ".." }
+pflow-cosmwasm-harness = { path = "../harness" }
+serde_json = "1"
 
 [dev-dependencies]
 cosmwasm-std = { version = "=3.0.11", features = ["std"] }
 cw-multi-test = "=3.0.1"
-cw-storage-plus = "=3.0.1"
-pflow-cosmwasm = { path = ".." }
-serde_json = "1"
 sha2 = "0.10"
-# The contracts the supported nets compile to (checked by the test itself).
+# Every generated contract (the test checks which nets each realizes).
+pflow-accesscontrol = { path = "../generated/pflow-accesscontrol" }
+pflow-accesscontrolenumerable = { path = "../generated/pflow-accesscontrolenumerable" }
+pflow-combined = { path = "../generated/pflow-combined" }
+pflow-erc1155 = { path = "../generated/pflow-erc1155" }
+pflow-erc1363 = { path = "../generated/pflow-erc1363" }
+pflow-erc20 = { path = "../generated/pflow-erc20" }
+pflow-erc2612 = { path = "../generated/pflow-erc2612" }
+pflow-erc4626 = { path = "../generated/pflow-erc4626" }
+pflow-erc4907 = { path = "../generated/pflow-erc4907" }
+pflow-erc5192 = { path = "../generated/pflow-erc5192" }
+pflow-erc5725 = { path = "../generated/pflow-erc5725" }
+pflow-erc721 = { path = "../generated/pflow-erc721" }
+pflow-ownable = { path = "../generated/pflow-ownable" }
+pflow-zkpoll = { path = "../generated/pflow-zkpoll" }
 pflow-bitwrap-erc20 = { path = "../generated/bitwrap-erc20" }
 pflow-bitwrap-erc721 = { path = "../generated/bitwrap-erc721" }
 pflow-bitwrap-erc1155 = { path = "../generated/bitwrap-erc1155" }
+pflow-cel-gate = { path = "../generated/cel-gate" }
+pflow-go-pflow-counter = { path = "../generated/go-pflow-counter" }
 pflow-go-pflow-erc20 = { path = "../generated/go-pflow-erc20" }
 pflow-go-pflow-erc721 = { path = "../generated/go-pflow-erc721" }
 pflow-go-pflow-erc1155 = { path = "../generated/go-pflow-erc1155" }
-pflow-cel-gate = { path = "../generated/cel-gate" }
+pflow-go-pflow-testtoken = { path = "../generated/go-pflow-testtoken" }
+pflow-tickets = { path = "../generated/tickets" }

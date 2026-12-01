@@ -8,4 +8,5 @@ pub mod bridge;
 pub mod chain;
 pub mod evidence;
 pub mod parity;
+pub mod vectors;
 pub mod verdict;

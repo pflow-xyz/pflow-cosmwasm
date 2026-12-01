@@ -48,6 +48,9 @@ pub enum ExecuteMsg {
     SetApprovalForAll {
         owner: String,
         operator: String,
+        /// Optional: `true` when left out, as pflow reads a value-less
+        /// bool arc with no `isApproved` binding.
+        #[serde(default = "yes")]
         is_approved: bool,
     },
     /// Fires `mint`.
@@ -126,4 +129,8 @@ pub struct ModelResponse {
     pub name: String,
     pub version: String,
     pub cid: String,
+}
+
+fn yes() -> bool {
+    true
 }

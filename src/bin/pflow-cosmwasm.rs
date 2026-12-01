@@ -1,13 +1,12 @@
 //! `pflow-cosmwasm generate <schema> <out-dir> [--crate-name NAME] [--no-fmt]`
 //! `pflow-cosmwasm standards <out-root> [--no-fmt]`
-//! `pflow-cosmwasm manifest <out.json> <results.json>`
 //!
 //! `generate` writes the CosmWasm contract crate for a pflow-dsl (`.sexpr`)
 //! or pflow-tokenmodel JSON schema; `standards` writes one crate per
 //! canonical standard (`pflow_tokenmodel::standards::all()`) into
 //! `<out-root>/pflow-<name>/`. Both run rustfmt over the Rust files.
-//! `manifest` writes the ontology's realizations manifest from the
-//! standards and the per-vector results the conformance test recorded.
+//! The ontology's realizations manifest (`ontology/cosmwasm.json`) is
+//! written by the conformance test, from the contracts' own verdicts.
 
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
@@ -16,7 +15,7 @@ use pflow_cosmwasm::{Error, File, Options};
 
 fn usage() -> ! {
     eprintln!(
-        "usage: pflow-cosmwasm generate <schema.sexpr|schema.json> <out-dir> [--crate-name NAME] [--no-fmt]\n       pflow-cosmwasm standards <out-root> [--no-fmt]\n       pflow-cosmwasm manifest <out.json> <results.json>"
+        "usage: pflow-cosmwasm generate <schema.sexpr|schema.json> <out-dir> [--crate-name NAME] [--no-fmt]\n       pflow-cosmwasm standards <out-root> [--no-fmt]"
     );
     exit(2)
 }
@@ -88,14 +87,6 @@ fn main() {
                     write(&root.join(&dir), &files, fmt)?;
                     eprintln!("{}: wrote {} files to {}", s.id, files.len(), root.join(&dir).display());
                 }
-            }
-            "manifest" => {
-                let out = PathBuf::from(args.next().unwrap_or_else(|| usage()));
-                let results = PathBuf::from(args.next().unwrap_or_else(|| usage()));
-                let r = std::fs::read_to_string(&results)?;
-                let m = pflow_cosmwasm::manifest::realizations(&r)?;
-                std::fs::write(&out, m)?;
-                eprintln!("wrote {}", out.display());
             }
             _ => usage(),
         }

@@ -27,7 +27,6 @@
 pub mod codegen;
 pub mod guard;
 pub mod ir;
-pub mod manifest;
 pub mod types;
 
 use std::path::Path;

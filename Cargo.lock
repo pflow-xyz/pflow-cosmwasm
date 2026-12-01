@@ -53,6 +53,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
+name = "antlr4rust"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "003352ee03bab0eea34057cc541fa4362734220ca381343c7e9c35050c1fc942"
+dependencies = [
+ "bit-set",
+ "byteorder",
+ "lazy_static",
+ "murmur3",
+ "once_cell",
+ "parking_lot",
+ "typed-arena",
+ "uuid",
+]
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -265,6 +281,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bit-set"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
+dependencies = [
+ "bit-vec",
+]
+
+[[package]]
+name = "bit-vec"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
+dependencies = [
+ "borsh",
+ "serde",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -319,6 +354,30 @@ name = "bnum"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e31ea183f6ee62ac8b8a8cf7feddd766317adfb13ff469de57ce033efd6a790"
+
+[[package]]
+name = "borsh"
+version = "1.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "553c5d846a6ba5150c65e3b1b8ec073bcf1abc20f9b7220de384a4443ea4e20a"
+dependencies = [
+ "borsh-derive",
+ "bytes",
+ "cfg_aliases",
+]
+
+[[package]]
+name = "borsh-derive"
+version = "1.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12cdfe656708a01f89b451a7d36466e6fe6c414de0aa18fc54f864f6f9ca9f56"
+dependencies = [
+ "once_cell",
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "bumpalo"
@@ -384,6 +443,20 @@ checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
 dependencies = [
  "find-msvc-tools",
  "shlex 2.0.1",
+]
+
+[[package]]
+name = "cel"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d7008e7aec1c7ea461e0c670b9d2aaf8fc8049ab10de26647a2065c7c9c5446"
+dependencies = [
+ "antlr4rust",
+ "lazy_static",
+ "nom",
+ "pastey",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1823,6 +1896,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "murmur3"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a198f9589efc03f544388dfc4a19fe8af4323662b62f598b8dcfdac62c14771c"
+dependencies = [
+ "byteorder",
+]
+
+[[package]]
 name = "nix"
 version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1975,6 +2057,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
+name = "pastey"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+
+[[package]]
 name = "perf-event"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2067,6 +2155,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pflow-cel"
+version = "0.3.0"
+source = "git+https://github.com/pflow-xyz/pflow-rs?rev=80a055fdef308c4f6d0911fd26fabc888f2d02de#80a055fdef308c4f6d0911fd26fabc888f2d02de"
+dependencies = [
+ "cel",
+ "pflow-tokenmodel",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pflow-cel-gate"
 version = "0.1.0"
 dependencies = [
@@ -2088,6 +2187,19 @@ dependencies = [
  "cw-storage-plus",
  "pflow-cosmwasm-harness",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pflow-contract-manifest"
+version = "0.3.0"
+source = "git+https://github.com/pflow-xyz/pflow-rs?rev=80a055fdef308c4f6d0911fd26fabc888f2d02de#80a055fdef308c4f6d0911fd26fabc888f2d02de"
+dependencies = [
+ "hex",
+ "pflow-cel",
+ "pflow-solidity",
+ "pflow-tokenmodel",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2119,15 +2231,34 @@ version = "0.1.0"
 dependencies = [
  "cosmwasm-std",
  "cw-multi-test",
- "cw-storage-plus",
+ "pflow-accesscontrol",
+ "pflow-accesscontrolenumerable",
  "pflow-bitwrap-erc1155",
  "pflow-bitwrap-erc20",
  "pflow-bitwrap-erc721",
  "pflow-cel-gate",
+ "pflow-combined",
+ "pflow-contract-manifest",
  "pflow-cosmwasm",
+ "pflow-cosmwasm-harness",
+ "pflow-erc1155",
+ "pflow-erc1363",
+ "pflow-erc20",
+ "pflow-erc2612",
+ "pflow-erc4626",
+ "pflow-erc4907",
+ "pflow-erc5192",
+ "pflow-erc5725",
+ "pflow-erc721",
+ "pflow-go-pflow-counter",
  "pflow-go-pflow-erc1155",
  "pflow-go-pflow-erc20",
  "pflow-go-pflow-erc721",
+ "pflow-go-pflow-testtoken",
+ "pflow-ownable",
+ "pflow-tickets",
+ "pflow-tokenmodel",
+ "pflow-zkpoll",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -2356,6 +2487,16 @@ dependencies = [
  "cw-multi-test",
  "cw-storage-plus",
  "pflow-cosmwasm-harness",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pflow-solidity"
+version = "0.3.0"
+source = "git+https://github.com/pflow-xyz/pflow-rs?rev=80a055fdef308c4f6d0911fd26fabc888f2d02de#80a055fdef308c4f6d0911fd26fabc888f2d02de"
+dependencies = [
+ "pflow-tokenmodel",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

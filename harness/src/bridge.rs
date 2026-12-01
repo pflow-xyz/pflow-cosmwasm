@@ -132,7 +132,7 @@ fn max_withdraw(m: &Marking, owner: &str, balances: &str, ta: &str, ts: &str) ->
 }
 
 /// ERC-5725 `vestedPayout` over `schedules[token]` at `now`.
-fn vested(m: &Marking, schedules: &str, token: &str, now: i64) -> Option<i64> {
+pub fn vested(m: &Marking, schedules: &str, token: &str, now: i64) -> Option<i64> {
     let s = m.get(schedules).and_then(|x| x.get(token));
     let f = |k: &str| s.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(0);
     let (total, start, end, revoked) = (f("total"), f("start"), f("end"), f("revokedAt"));

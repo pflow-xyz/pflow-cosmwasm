@@ -325,6 +325,10 @@ pub struct ActionIr {
     pub effects: Vec<Effect>,
     pub access: Access,
     pub bindings: Vec<BindingIr>,
+    /// Parameters a client may leave out, `true` then: `isApproved` when
+    /// only a value-less bool arc reads it (`firing::arc_value_name`: the
+    /// binding when the transaction gives it, else the literal `true`).
+    pub default_true: Vec<String>,
 }
 
 impl ActionIr {
@@ -1016,6 +1020,7 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
 
         let mut inputs = Vec::new();
         let mut outputs = Vec::new();
+        let mut implicit_approval = false;
         for arc in &schema.arcs {
             let (state_id, is_input) = if arc.target == a.id {
                 (&arc.source, true)
@@ -1129,7 +1134,10 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
                     // agreed (the captain's spec decision).
                     let raw = match (arc.value.as_str(), vt) {
                         ("", Scalar::Addr) => "to",
-                        ("", Scalar::Bool) => "isApproved",
+                        ("", Scalar::Bool) => {
+                            implicit_approval = true;
+                            "isApproved"
+                        }
                         ("", _) => {
                             return Err(t.err(format!(
                                 "arc into {}: a {} value needs a name",
@@ -1339,6 +1347,30 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
             }
         };
         inputs.extend(outputs);
+        // `isApproved` is optional when nothing but a value-less arc names
+        // it: not the guard, not an arc's value, not an event binding.
+        let named = |n: &str| {
+            let mut hit = false;
+            for c in &clauses {
+                c.walk(&mut |x| {
+                    if matches!(x, Node::Identifier(i) if i == n) {
+                        hit = true;
+                    }
+                });
+            }
+            hit || schema.arcs.iter().any(|arc| {
+                (arc.target == a.id || arc.source == a.id)
+                    && (arc.value == n || arc.keys.iter().any(|k| k == n))
+            }) || a
+                .event_bindings
+                .as_ref()
+                .is_some_and(|eb| eb.values().any(|v| v == n))
+        };
+        let default_true = if implicit_approval && !named("isApproved") {
+            vec!["isApproved".to_string()]
+        } else {
+            Vec::new()
+        };
         actions.push(ActionIr {
             id: a.id.clone(),
             event,
@@ -1352,6 +1384,7 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
             effects: inputs,
             access,
             bindings,
+            default_true,
         });
     }
 
