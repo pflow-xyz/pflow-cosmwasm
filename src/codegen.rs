@@ -1,14 +1,14 @@
 //! Writes the contract crate from the resolved [`Ir`].
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use pflow_tokenmodel::{ArcType, Schema};
 
 use crate::guard::{self, Node};
-use crate::ir::{ActionIr, Effect, Ir, Operand, StateIr};
+use crate::ir::{ActionIr, BindingIr, Effect, HookArg, Ir, Operand, Source, StateIr};
 use crate::types::{Scalar, StateTy};
 use crate::{camel, snake, Error, File, Options};
-use pflow_tokenmodel::guard::parser::binary_precedence;
 
 /// Versions the generated crate pins; `make verify` builds against exactly
 /// these (and Cargo.lock).
@@ -17,50 +17,70 @@ pub const COSMWASM_SCHEMA: &str = "=3.0.11";
 pub const CW_STORAGE_PLUS: &str = "=3.0.1";
 pub const CW_MULTI_TEST: &str = "=3.0.1";
 
+/// The reply id of a receiver callback.
+pub const REPLY_CALLBACK: u64 = 1;
+
 fn q(s: &str) -> String {
     format!("{s:?}")
 }
 
-fn val_ty(t: Scalar) -> &'static str {
+/// `snake` without the keyword suffix, for function names.
+fn fname(id: &str) -> String {
+    snake(id).trim_end_matches('_').to_string()
+}
+
+fn konst(id: &str) -> String {
+    fname(id).to_ascii_uppercase()
+}
+
+fn val_ty(ir: &Ir, t: Scalar) -> String {
     match t {
-        Scalar::Uint => "Uint256",
-        Scalar::Addr => "String",
-        Scalar::Bool => "bool",
+        Scalar::Uint => "Uint256".into(),
+        Scalar::Addr | Scalar::Bytes32 => "String".into(),
+        Scalar::Bool => "bool".into(),
+        Scalar::Struct(i) => camel(&ir.types[i].name),
+        Scalar::Uints => "Vec<Uint256>".into(),
     }
 }
 
-fn is_default(v: &str, t: Scalar) -> String {
+/// The type a guard reads a value as: integers are int64.
+fn guard_ty(ir: &Ir, t: Scalar) -> String {
+    match t {
+        Scalar::Uint => "i64".into(),
+        t => val_ty(ir, t),
+    }
+}
+
+fn is_default(ir: &Ir, v: &str, t: Scalar) -> String {
     match t {
         Scalar::Uint => format!("{v}.is_zero()"),
         Scalar::Addr => format!("{v}.is_empty()"),
+        Scalar::Bytes32 => format!("({v}.is_empty() || {v} == pflow::ZERO_BYTES32)"),
         Scalar::Bool => format!("!{v}"),
+        Scalar::Struct(i) => format!("{v} == {}::default()", camel(&ir.types[i].name)),
+        Scalar::Uints => format!("{v}.is_empty()"),
     }
 }
 
-fn key_param_ty(t: Scalar) -> Result<&'static str, Error> {
+fn key_param_ty(t: Scalar) -> &'static str {
     match t {
-        Scalar::Addr => Ok("&str"),
-        Scalar::Uint => Ok("Uint256"),
-        Scalar::Bool => Err(Error::Unsupported("bool map keys".into())),
+        Scalar::Uint => "Uint256",
+        _ => "&str",
     }
 }
 
 fn key_storage_ty(t: Scalar) -> &'static str {
     match t {
-        Scalar::Addr => "&str",
-        _ => "&[u8]",
+        Scalar::Uint => "&[u8]",
+        _ => "&str",
     }
 }
 
 fn key_storage_expr(i: usize, t: Scalar) -> String {
     match t {
-        Scalar::Addr => format!("k{i}"),
-        _ => format!("&k{i}.to_be_bytes()[..]"),
+        Scalar::Uint => format!("&k{i}.to_be_bytes()[..]"),
+        _ => format!("k{i}"),
     }
-}
-
-fn konst(id: &str) -> String {
-    snake(id).trim_end_matches('_').to_ascii_uppercase()
 }
 
 fn header(ir: &Ir) -> String {
@@ -78,14 +98,7 @@ fn imports(path: &str, names: &[&str], body: &str) -> String {
     let used: Vec<&str> = names
         .iter()
         .copied()
-        .filter(|n| {
-            body.match_indices(n).any(|(i, _)| {
-                let before = body[..i].chars().last();
-                let after = body[i + n.len()..].chars().next();
-                let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-                !word(before) && !word(after)
-            })
-        })
+        .filter(|n| uses(body, n))
         .collect();
     match used.len() {
         0 => String::new(),
@@ -94,27 +107,77 @@ fn imports(path: &str, names: &[&str], body: &str) -> String {
     }
 }
 
+/// Whether `body` uses `name` as a whole word.
+fn uses(body: &str, name: &str) -> bool {
+    body.match_indices(name).any(|(i, _)| {
+        let before = body[..i].chars().last();
+        let after = body[i + name.len()..].chars().next();
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        !word(before) && !word(after)
+    })
+}
+
+/// What a contract needs beyond the core.
+struct Needs {
+    permit: bool,
+    verifier: bool,
+    callbacks: bool,
+}
+
+fn needs(ir: &Ir) -> Needs {
+    let any = |f: &dyn Fn(&Source) -> bool| {
+        ir.actions
+            .iter()
+            .any(|a| a.bindings.iter().any(|b| f(&b.source)))
+    };
+    Needs {
+        permit: any(&|s| matches!(s, Source::Permit { .. })),
+        verifier: any(&|s| matches!(s, Source::Verifier { .. })),
+        callbacks: any(&|s| matches!(s, Source::Callback { .. })),
+    }
+}
+
 /// The contract crate's files.
 pub fn contract_crate(schema: &Schema, ir: &Ir, opts: &Options) -> Result<Vec<File>, Error> {
     for s in &ir.states {
-        if ["marking", "model"].contains(&snake(&s.id).as_str()) {
+        if ["marking", "model"].contains(&fname(&s.id).as_str()) {
             return Err(Error::Unsupported(format!(
                 "state {}: its query would shadow QueryMsg::{}",
                 s.id,
                 camel(&s.id)
             )));
         }
-        for k in s.ty.keys() {
-            key_param_ty(*k)?;
+    }
+    for a in &ir.actions {
+        for b in &a.bindings {
+            if let Source::Vested { schedules, .. } = &b.source {
+                let st = ir.state(schedules).expect("resolved");
+                let Scalar::Struct(i) = st.ty.value() else {
+                    unreachable!("resolved as a struct map")
+                };
+                for f in ["total", "start", "end", "revokedAt"] {
+                    if !ir.types[i]
+                        .fields
+                        .iter()
+                        .any(|(n, t)| n == f && *t == Scalar::Uint)
+                    {
+                        return Err(Error::Unsupported(format!(
+                            "action {}: vestedPayout needs {}.{f}: uint256",
+                            a.id, ir.types[i].name
+                        )));
+                    }
+                }
+            }
         }
     }
     let lib_name = opts.crate_name.replace('-', "_");
     let schema_json =
         serde_json::to_string_pretty(schema).map_err(|e| Error::Schema(e.to_string()))? + "\n";
-    Ok(vec![
+    let n = needs(ir);
+    let mut files = vec![
         File {
             path: "Cargo.toml".into(),
-            contents: cargo_toml(ir, opts),
+            contents: cargo_toml(ir, opts, &n),
         },
         File {
             path: "pflow/schema.json".into(),
@@ -122,15 +185,19 @@ pub fn contract_crate(schema: &Schema, ir: &Ir, opts: &Options) -> Result<Vec<Fi
         },
         File {
             path: "pflow/contract.json".into(),
-            contents: contract_json(ir, opts, &lib_name),
+            contents: contract_json(ir, opts, &lib_name, &n),
         },
         File {
             path: "src/lib.rs".into(),
-            contents: lib_rs(ir),
+            contents: lib_rs(ir, &n),
         },
         File {
             path: "src/error.rs".into(),
             contents: error_rs(ir),
+        },
+        File {
+            path: "src/pflow.rs".into(),
+            contents: format!("{}{PFLOW_RS}", header(ir)),
         },
         File {
             path: "src/msg.rs".into(),
@@ -146,31 +213,46 @@ pub fn contract_crate(schema: &Schema, ir: &Ir, opts: &Options) -> Result<Vec<Fi
         },
         File {
             path: "tests/parity.rs".into(),
-            contents: parity_rs(ir, &lib_name),
+            contents: parity_rs(ir, &lib_name, &n),
         },
-    ])
+    ];
+    if n.permit {
+        files.push(File {
+            path: "src/permit.rs".into(),
+            contents: format!("{}{PERMIT_RS}", header(ir)),
+        });
+    }
+    if n.verifier {
+        files.push(File {
+            path: "src/verifier.rs".into(),
+            contents: format!("{}{VERIFIER_RS}", header(ir)),
+        });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
 }
 
 /// What the wasm-level checks need to know without linking the crate.
-fn contract_json(ir: &Ir, opts: &Options, lib: &str) -> String {
-    let privileged: Vec<&str> = ir
-        .actions
-        .iter()
-        .filter(|a| a.privileged)
-        .map(|a| a.id.as_str())
-        .collect();
+fn contract_json(ir: &Ir, opts: &Options, lib: &str, n: &Needs) -> String {
     let v = serde_json::json!({
         "generator": format!("pflow-cosmwasm {}", env!("CARGO_PKG_VERSION")),
         "crate": opts.crate_name,
         "lib": lib,
         "wasm": format!("{lib}.wasm"),
         "model": { "name": ir.name, "version": ir.version, "cid": ir.cid },
-        "privileged": privileged,
+        "reply": n.callbacks,
     });
     serde_json::to_string_pretty(&v).expect("json") + "\n"
 }
 
-fn cargo_toml(ir: &Ir, opts: &Options) -> String {
+fn cargo_toml(ir: &Ir, opts: &Options, n: &Needs) -> String {
+    let mut extra = String::new();
+    if n.permit {
+        extra.push_str("ripemd = \"0.1\"\nsha3 = \"0.10\"\n");
+    }
+    if n.permit || n.verifier {
+        extra.push_str("sha2 = \"0.10\"\n");
+    }
     format!(
         r#"# Generated by pflow-cosmwasm {gen} from {name} {version}.
 [package]
@@ -192,12 +274,11 @@ library = []
 cosmwasm-schema = "{schema}"
 cosmwasm-std = {{ version = "{std}", features = ["std"] }}
 cw-storage-plus = "{storage}"
-thiserror = "2"
+{extra}thiserror = "2"
 
 [dev-dependencies]
 cw-multi-test = "{mt}"
-pflow-cosmwasm = {gen_dep}
-serde_json = "1"
+pflow-cosmwasm-harness = {harness}
 "#,
         gen = env!("CARGO_PKG_VERSION"),
         name = ir.name,
@@ -208,36 +289,33 @@ serde_json = "1"
         std = COSMWASM_STD,
         storage = CW_STORAGE_PLUS,
         mt = CW_MULTI_TEST,
-        gen_dep = opts.generator_dep,
+        harness = opts.harness_dep,
     )
 }
 
-fn lib_rs(ir: &Ir) -> String {
-    let privileged: Vec<String> = ir
-        .actions
-        .iter()
-        .filter(|a| a.privileged)
-        .map(|a| q(&a.id))
-        .collect();
+fn lib_rs(ir: &Ir, n: &Needs) -> String {
+    let mut mods = vec!["contract", "error", "msg", "pflow"];
+    if n.permit {
+        mods.push("permit");
+    }
+    mods.push("state");
+    if n.verifier {
+        mods.push("verifier");
+    }
+    let mods: String = mods.iter().map(|m| format!("pub mod {m};\n")).collect();
     format!(
         r#"{header}//! The pflow model {name} ({version}) as a CosmWasm contract.
 //!
 //! Its marking is the contract's storage ([`state`]); each transition is an
 //! [`msg::ExecuteMsg`] variant ([`contract`]).
 
-pub mod contract;
-pub mod error;
-pub mod msg;
-pub mod state;
-
+{mods}
 /// The pflow model's name.
 pub const MODEL_NAME: &str = {qname};
 /// The pflow model's version.
 pub const MODEL_VERSION: &str = {qversion};
 /// The pflow-tokenmodel CID of the schema this contract was generated from.
 pub const MODEL_CID: &str = {qcid};
-/// Transitions only the admin may fire.
-pub const PRIVILEGED: &[&str] = &[{privileged}];
 "#,
         header = header(ir),
         name = ir.name,
@@ -245,7 +323,6 @@ pub const PRIVILEGED: &[&str] = &[{privileged}];
         qname = q(&ir.name),
         qversion = q(&ir.version),
         qcid = q(&ir.cid),
-        privileged = privileged.join(", "),
     )
 }
 
@@ -255,38 +332,70 @@ fn error_rs(ir: &Ir) -> String {
 use cosmwasm_std::StdError;
 use thiserror::Error;
 
-/// Why a transition did not fire. Every variant but `Std` is a reject the
-/// pflow reference makes too, with the same fields; its message starts with
-/// a `[pflow:<kind> <field>=<value>...]` tag that survives being turned into
-/// text (cw-multi-test 3 and a chain's tx log both only keep the text).
+/// Why a transition did not fire. Every variant but `Std` is a refusal
+/// pflow's firing rule (`pflow_tokenmodel::firing`) makes too; its message
+/// starts with a `[pflow:<kind> <field>=<value>...]` tag, `<kind>` the
+/// firing's violation name, that survives being turned into text
+/// (cw-multi-test 3 and a chain's tx log both only keep the text). The
+/// access-control variants carry OpenZeppelin's error names.
 #[derive(Error, Debug)]
 pub enum ContractError {{
     #[error("{{0}}")]
     Std(#[from] StdError),
 
-    /// The transition is admin-only and the sender is not the admin.
-    #[error("[pflow:unauthorized action={{action}}] only the admin may fire this transition")]
-    Unauthorized {{ action: String }},
+    /// A message field the transition cannot take: an integer outside
+    /// int64, a malformed address or bytes32, batch lists of different
+    /// lengths.
+    #[error("[pflow:malformed_bindings at={{name}}] {{detail}}")]
+    MalformedBindings {{ name: String, detail: String }},
+
+    /// An input place holds fewer tokens than its arc's weight.
+    #[error("[pflow:insufficient_tokens at={{state}}] action {{action}}")]
+    InsufficientTokens {{ action: String, state: String }},
+
+    /// An inhibitor place holds at least its arc's weight.
+    #[error("[pflow:inhibited at={{state}}] action {{action}}")]
+    Inhibited {{ action: String, state: String }},
+
+    /// A token place would end above its capacity.
+    #[error("[pflow:capacity_exceeded at={{state}}] action {{action}}")]
+    CapacityExceeded {{ action: String, state: String }},
+
+    /// OpenZeppelin `Ownable`: the sender is not the owner.
+    #[error("[pflow:unauthorized at={{action}}] OwnableUnauthorizedAccount({{account}})")]
+    OwnableUnauthorizedAccount {{ action: String, account: String }},
+
+    /// OpenZeppelin `AccessControl`: the sender lacks the role.
+    #[error("[pflow:unauthorized at={{action}}] AccessControlUnauthorizedAccount({{account}}, {{needed_role}})")]
+    AccessControlUnauthorizedAccount {{
+        action: String,
+        account: String,
+        needed_role: String,
+    }},
+
+    /// OpenZeppelin `AccessControl.renounceRole`: `callerConfirmation` is
+    /// not the sender (guard clause `clause`).
+    #[error("[pflow:guard_false at={{action}} clause={{clause}}] AccessControlBadConfirmation()")]
+    AccessControlBadConfirmation {{ action: String, clause: u32 }},
 
     /// Guard clause `clause` (0-based, in `&&` order) is false.
-    #[error("[pflow:guard_failed action={{action}} clause={{clause}}] {{expr}}")]
+    #[error("[pflow:guard_false at={{action}} clause={{clause}}] {{expr}}")]
     GuardFailed {{
         action: String,
         clause: u32,
         expr: String,
     }},
 
-    /// An input place holds fewer tokens than its arc's weight (or an
-    /// inhibitor place holds at least its weight).
-    #[error("[pflow:not_enabled action={{action}}] an input place is short of tokens")]
-    NotEnabled {{ action: String }},
+    /// The guard has no value: int64 overflow, division by zero.
+    #[error("[pflow:guard_error at={{action}}] {{detail}}")]
+    GuardError {{ action: String, detail: String }},
 
     /// An input arc would take a value below zero.
-    #[error("[pflow:underflow state={{state}}] would go below zero")]
+    #[error("[pflow:underflow at={{state}}] would go below zero")]
     Underflow {{ state: String }},
 
-    /// An output arc would overflow.
-    #[error("[pflow:overflow state={{state}}] would overflow")]
+    /// An output arc would leave int64.
+    #[error("[pflow:overflow at={{state}}] would leave int64")]
     Overflow {{ state: String }},
 }}
 "#,
@@ -294,22 +403,423 @@ pub enum ContractError {{
     )
 }
 
-fn effect_doc(e: &Effect) -> String {
-    fn op(o: &Operand) -> String {
-        match o {
-            Operand::Caller => "caller".into(),
-            Operand::Param(p) => p.clone(),
-            Operand::Lit(n) => n.to_string(),
-            Operand::BoolLit(b) => b.to_string(),
+/// The runtime every generated contract carries: pflow's integers and
+/// CEL's guard semantics.
+const PFLOW_RS: &str = r#"
+//! pflow's firing rule, as the contract computes it: integers are int64
+//! (CEL's integer, which every pflow implementation holds values to), and a
+//! guard evaluates with CEL's semantics (`pflow_tokenmodel::firing::eval`):
+//! overflow and division by zero are errors, and `&&`/`||` are commutative
+//! over errors (`false && error` is `false`).
+#![allow(dead_code)]
+
+use cosmwasm_std::{Api, Env, StdError, Uint128, Uint256};
+
+use crate::error::ContractError;
+
+/// int64's largest value.
+pub const INT64_MAX: u128 = i64::MAX as u128;
+/// The zero bytes32: `DEFAULT_ADMIN_ROLE`, and a missing bytes32 entry.
+pub const ZERO_BYTES32: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
+
+/// Why a guard (sub)expression has no value: CEL's evaluation error, or
+/// storage failing under it.
+#[derive(Debug)]
+pub enum Gx {
+    Eval(String),
+    Std(StdError),
+}
+
+impl From<StdError> for Gx {
+    fn from(e: StdError) -> Self {
+        Gx::Std(e)
+    }
+}
+
+pub type G<T> = Result<T, Gx>;
+
+fn eval<T>(m: String) -> G<T> {
+    Err(Gx::Eval(m))
+}
+
+/// A stored or passed integer as the guard reads it.
+pub fn int_of(v: Uint256) -> G<i64> {
+    match Uint128::try_from(v).ok().and_then(|u| i64::try_from(u.u128()).ok()) {
+        Some(n) => Ok(n),
+        None => eval(format!("{v} leaves int64")),
+    }
+}
+
+/// An integer guard value as a uint256 map key.
+pub fn ukey(k: G<i64>) -> G<Uint256> {
+    let k = k?;
+    if k < 0 {
+        return eval(format!("negative key {k}"));
+    }
+    Ok(Uint256::from(k as u128))
+}
+
+pub fn add(a: G<i64>, b: G<i64>) -> G<i64> {
+    let (a, b) = (a?, b?);
+    a.checked_add(b).map_or_else(|| eval(format!("{a} + {b} leaves int64")), Ok)
+}
+
+pub fn sub(a: G<i64>, b: G<i64>) -> G<i64> {
+    let (a, b) = (a?, b?);
+    a.checked_sub(b).map_or_else(|| eval(format!("{a} - {b} leaves int64")), Ok)
+}
+
+pub fn mul(a: G<i64>, b: G<i64>) -> G<i64> {
+    let (a, b) = (a?, b?);
+    a.checked_mul(b).map_or_else(|| eval(format!("{a} * {b} leaves int64")), Ok)
+}
+
+pub fn div(a: G<i64>, b: G<i64>) -> G<i64> {
+    let (a, b) = (a?, b?);
+    if b == 0 {
+        return eval("division by zero".into());
+    }
+    a.checked_div(b).map_or_else(|| eval(format!("{a} / {b} leaves int64")), Ok)
+}
+
+pub fn rem(a: G<i64>, b: G<i64>) -> G<i64> {
+    let (a, b) = (a?, b?);
+    if b == 0 {
+        return eval("modulus by zero".into());
+    }
+    a.checked_rem(b).map_or_else(|| eval(format!("{a} % {b} leaves int64")), Ok)
+}
+
+pub fn neg(a: G<i64>) -> G<i64> {
+    let a = a?;
+    a.checked_neg().map_or_else(|| eval(format!("-{a} leaves int64")), Ok)
+}
+
+pub fn lt(a: G<i64>, b: G<i64>) -> G<bool> {
+    Ok(a? < b?)
+}
+
+pub fn le(a: G<i64>, b: G<i64>) -> G<bool> {
+    Ok(a? <= b?)
+}
+
+pub fn gt(a: G<i64>, b: G<i64>) -> G<bool> {
+    Ok(a? > b?)
+}
+
+pub fn ge(a: G<i64>, b: G<i64>) -> G<bool> {
+    Ok(a? >= b?)
+}
+
+pub fn eq<T: PartialEq>(a: G<T>, b: G<T>) -> G<bool> {
+    Ok(a? == b?)
+}
+
+pub fn ne<T: PartialEq>(a: G<T>, b: G<T>) -> G<bool> {
+    Ok(a? != b?)
+}
+
+pub fn not(a: G<bool>) -> G<bool> {
+    Ok(!a?)
+}
+
+/// CEL's `&&`: false wins over an error on either side.
+pub fn and(a: G<bool>, b: impl FnOnce() -> G<bool>) -> G<bool> {
+    match a {
+        Ok(false) => Ok(false),
+        Ok(true) => b(),
+        Err(Gx::Std(e)) => Err(Gx::Std(e)),
+        Err(e) => match b() {
+            Ok(false) => Ok(false),
+            Err(Gx::Std(s)) => Err(Gx::Std(s)),
+            _ => Err(e),
+        },
+    }
+}
+
+/// CEL's `||`: true wins over an error on either side.
+pub fn or(a: G<bool>, b: impl FnOnce() -> G<bool>) -> G<bool> {
+    match a {
+        Ok(true) => Ok(true),
+        Ok(false) => b(),
+        Err(Gx::Std(e)) => Err(Gx::Std(e)),
+        Err(e) => match b() {
+            Ok(true) => Ok(true),
+            Err(Gx::Std(s)) => Err(Gx::Std(s)),
+            _ => Err(e),
+        },
+    }
+}
+
+/// A top-level guard clause: its value, or its evaluation error as text.
+pub fn clause(g: G<bool>) -> Result<Result<bool, String>, ContractError> {
+    match g {
+        Ok(b) => Ok(Ok(b)),
+        Err(Gx::Eval(e)) => Ok(Err(e)),
+        Err(Gx::Std(e)) => Err(e.into()),
+    }
+}
+
+/// A computed (view) binding, its evaluation error a guard error.
+pub fn view(g: G<i64>, action: &str) -> Result<i64, ContractError> {
+    match g {
+        Ok(n) => Ok(n),
+        Err(Gx::Eval(detail)) => Err(ContractError::GuardError {
+            action: action.into(),
+            detail,
+        }),
+        Err(Gx::Std(e)) => Err(e.into()),
+    }
+}
+
+/// The block time in seconds, as the guard reads `now`.
+pub fn seconds(env: &Env) -> i64 {
+    i64::try_from(env.block.time.seconds()).unwrap_or(i64::MAX)
+}
+
+/// EIP-5725 `vestedPayout` at `now`: `revokedAt != 0 ? total : now < start
+/// ? 0 : now >= end ? total : total * (now - start) / (end - start)`.
+pub fn vested(total: Uint256, start: Uint256, end: Uint256, revoked_at: Uint256, now: i64) -> G<i64> {
+    let (total, start, end) = (int_of(total)?, int_of(start)?, int_of(end)?);
+    if !revoked_at.is_zero() {
+        return Ok(total);
+    }
+    if now < start {
+        return Ok(0);
+    }
+    if now >= end {
+        return Ok(total);
+    }
+    div(mul(Ok(total), sub(Ok(now), Ok(start))), sub(Ok(end), Ok(start)))
+}
+
+fn malformed(name: &str, detail: String) -> ContractError {
+    ContractError::MalformedBindings {
+        name: name.into(),
+        detail,
+    }
+}
+
+/// An integer field: within int64, as every pflow value is.
+pub fn check_int(name: &str, v: Uint256) -> Result<(), ContractError> {
+    if v > Uint256::from(INT64_MAX) {
+        return Err(malformed(name, format!("{v} leaves int64")));
+    }
+    Ok(())
+}
+
+pub fn check_ints(name: &str, v: &[Uint256]) -> Result<(), ContractError> {
+    for x in v {
+        check_int(name, *x)?;
+    }
+    Ok(())
+}
+
+/// A bytes32 field: `0x` and 64 hex digits.
+pub fn check_bytes32(name: &str, v: &str) -> Result<(), ContractError> {
+    let ok = v
+        .strip_prefix("0x")
+        .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !ok {
+        return Err(malformed(name, format!("{v:?} is not a bytes32")));
+    }
+    Ok(())
+}
+
+/// An address field: `""` is `address(0)`; anything else must be a valid
+/// address.
+pub fn valid_addr(api: &dyn Api, name: &str, a: String) -> Result<String, ContractError> {
+    if a.is_empty() {
+        return Ok(a);
+    }
+    match api.addr_validate(&a) {
+        Ok(v) => Ok(v.into_string()),
+        Err(e) => Err(malformed(name, e.to_string())),
+    }
+}
+
+/// An output arc's addition: leaving int64 is `Overflow`.
+pub fn credit(state: &str, cur: Uint256, v: Uint256) -> Result<Uint256, ContractError> {
+    match cur.checked_add(v) {
+        Ok(r) if r <= Uint256::from(INT64_MAX) => Ok(r),
+        _ => Err(ContractError::Overflow {
+            state: state.into(),
+        }),
+    }
+}
+
+/// An input arc's subtraction: going below zero is `Underflow`.
+pub fn debit(state: &str, cur: Uint256, v: Uint256) -> Result<Uint256, ContractError> {
+    cur.checked_sub(v).map_err(|_| ContractError::Underflow {
+        state: state.into(),
+    })
+}
+
+/// A batch arc's element count: its lists must be equally long.
+pub fn batch_len(lists: &[(&str, usize)]) -> Result<usize, ContractError> {
+    let (_, n) = lists[0];
+    for (name, l) in &lists[1..] {
+        if *l != n {
+            return Err(malformed(
+                name,
+                format!("{l} elements, {} has {n}", lists[0].0),
+            ));
         }
     }
+    Ok(n)
+}
+"#;
+
+/// ERC-2612 `permit`'s signature check.
+const PERMIT_RS: &str = r#"
+//! ERC-2612 `permit` on CosmWasm: the `signatureValid` binding.
+//!
+//! The message carries `pubkey` (a 33-byte compressed secp256k1 key) and
+//! `signature` (64 bytes, r || s). The signature is valid iff
+//! `deps.api.secp256k1_verify` accepts it over the EIP-712 digest of
+//! `Permit(owner, spender, value, nonces[owner], deadline)` and the key's
+//! Cosmos address (bech32 of `ripemd160(sha256(pubkey))`, through
+//! `addr_humanize`) is `owner`. EIP-712 on Cosmos: the domain is
+//! `EIP712Domain(string name,string version,string chainId,string
+//! verifyingContract)` with the model's name, version `1`, the chain id and
+//! the contract's address, and addresses are hashed as strings (bech32).
+
+use cosmwasm_std::{Api, Binary, CanonicalAddr, Env, StdResult, Uint256};
+use ripemd::Ripemd160;
+use sha2::{Digest, Sha256};
+use sha3::Keccak256;
+
+fn keccak(parts: &[&[u8]]) -> [u8; 32] {
+    let mut h = Keccak256::new();
+    for p in parts {
+        h.update(p);
+    }
+    h.finalize().into()
+}
+
+fn word(v: Uint256) -> [u8; 32] {
+    v.to_be_bytes()
+}
+
+/// The EIP-712 digest a permit is signed over.
+#[allow(clippy::too_many_arguments)]
+pub fn digest(
+    env: &Env,
+    name: &str,
+    owner: &str,
+    spender: &str,
+    value: Uint256,
+    nonce: Uint256,
+    deadline: Uint256,
+) -> [u8; 32] {
+    let domain_type = keccak(&[
+        b"EIP712Domain(string name,string version,string chainId,string verifyingContract)",
+    ]);
+    let domain = keccak(&[
+        &domain_type,
+        &keccak(&[name.as_bytes()]),
+        &keccak(&[b"1"]),
+        &keccak(&[env.block.chain_id.as_bytes()]),
+        &keccak(&[env.contract.address.as_bytes()]),
+    ]);
+    let permit_type = keccak(&[
+        b"Permit(string owner,string spender,uint256 value,uint256 nonce,uint256 deadline)",
+    ]);
+    let st = keccak(&[
+        &permit_type,
+        &keccak(&[owner.as_bytes()]),
+        &keccak(&[spender.as_bytes()]),
+        &word(value),
+        &word(nonce),
+        &word(deadline),
+    ]);
+    keccak(&[b"\x19\x01", &domain, &st])
+}
+
+/// The Cosmos address of a compressed secp256k1 key.
+pub fn address_of(api: &dyn Api, pubkey: &[u8]) -> StdResult<String> {
+    let h = Ripemd160::digest(Sha256::digest(pubkey));
+    Ok(api
+        .addr_humanize(&CanonicalAddr::from(h.as_slice()))?
+        .into_string())
+}
+
+/// `signatureValid`.
+#[allow(clippy::too_many_arguments)]
+pub fn valid(
+    api: &dyn Api,
+    env: &Env,
+    name: &str,
+    owner: &str,
+    spender: &str,
+    value: Uint256,
+    nonce: Uint256,
+    deadline: Uint256,
+    pubkey: &Binary,
+    signature: &Binary,
+) -> StdResult<bool> {
+    if pubkey.len() != 33 || signature.len() != 64 || owner.is_empty() {
+        return Ok(false);
+    }
+    let d = digest(env, name, owner, spender, value, nonce, deadline);
+    if !api.secp256k1_verify(&d, signature, pubkey).unwrap_or(false) {
+        return Ok(false);
+    }
+    Ok(address_of(api, pubkey)? == owner)
+}
+"#;
+
+/// The stub verifier.
+const VERIFIER_RS: &str = r#"
+//! A stub verifier for `verifier` bindings: NOT a zero-knowledge proof
+//! check. A proof is valid iff it is
+//! `sha256("pflow-cosmwasm stub verifier" || ("|" name "=" value)...)`
+//! over the transition's public inputs in order. It stands where a Groth16
+//! verifier contract would be queried, so the binding's plumbing (a
+//! `proof` field, a check before the guard reads `proofValid`) is the real
+//! one and only the check is a stand-in.
+
+use cosmwasm_std::Binary;
+use sha2::{Digest, Sha256};
+
+/// The proof the stub accepts for these public inputs.
+pub fn stub_proof(inputs: &[(&str, String)]) -> Binary {
+    let mut h = Sha256::new();
+    h.update(b"pflow-cosmwasm stub verifier");
+    for (name, v) in inputs {
+        h.update(b"|");
+        h.update(name.as_bytes());
+        h.update(b"=");
+        h.update(v.as_bytes());
+    }
+    Binary::from(h.finalize().to_vec())
+}
+
+/// `proofValid`.
+pub fn valid(proof: &Binary, inputs: &[(&str, String)]) -> bool {
+    *proof == stub_proof(inputs)
+}
+"#;
+
+fn op_doc(o: &Operand) -> String {
+    match o {
+        Operand::Caller => "caller".into(),
+        Operand::Param(p) => p.clone(),
+        Operand::Lit(n) => n.to_string(),
+        Operand::BoolLit(b) => b.to_string(),
+        Operand::Zero => "address(0)".into(),
+    }
+}
+
+fn effect_doc(e: &Effect) -> String {
     fn at(state: &str, keys: &[Operand]) -> String {
         let mut s = state.to_string();
         for k in keys {
-            let _ = write!(s, "[{}]", op(k));
+            let _ = write!(s, "[{}]", op_doc(k));
         }
         s
     }
+    let b = if e.batch() { " (batch)" } else { "" };
     match e {
         Effect::TokenIn {
             place,
@@ -321,22 +831,83 @@ fn effect_doc(e: &Effect) -> String {
             ArcType::Inhibitor => format!("{place} < {weight} (inhibitor)"),
         },
         Effect::TokenOut { place, weight } => format!("{place} += {weight} (token)"),
-        Effect::Sub { state, keys, value } => format!("{} -= {}", at(state, keys), op(value)),
-        Effect::Add { state, keys, value } => format!("{} += {}", at(state, keys), op(value)),
-        Effect::Clear { state, keys } => format!("{} = default", at(state, keys)),
-        Effect::Set { state, keys, value } => format!("{} = {}", at(state, keys), op(value)),
+        Effect::Sub {
+            state, keys, value, ..
+        } => format!("{} -= {}{b}", at(state, keys), op_doc(value)),
+        Effect::Add {
+            state, keys, value, ..
+        } => format!("{} += {}{b}", at(state, keys), op_doc(value)),
+        Effect::Clear { state, keys, .. } => format!("{} = zero{b}", at(state, keys)),
+        Effect::Set {
+            state, keys, value, ..
+        } => format!("{} = {}{b}", at(state, keys), op_doc(value)),
     }
 }
 
+/// The message fields a binding adds (the permit's key and signature, the
+/// verifier's proof).
+fn binding_fields(b: &BindingIr) -> &'static [&'static str] {
+    match b.source {
+        Source::Permit { .. } => &["pubkey", "signature"],
+        Source::Verifier { .. } => &["proof"],
+        _ => &[],
+    }
+}
+
+fn extra_fields(a: &ActionIr) -> Vec<&'static str> {
+    a.bindings
+        .iter()
+        .flat_map(|b| binding_fields(b).iter().copied())
+        .collect()
+}
+
+fn source_doc(b: &BindingIr) -> String {
+    let how = match &b.source {
+        Source::Clock => "the block time".to_string(),
+        Source::MaxWithdraw { .. } | Source::MaxRedeem { .. } | Source::Vested { .. } => {
+            "computed by the contract".to_string()
+        }
+        Source::Permit { .. } => "checked against `pubkey` and `signature`".to_string(),
+        Source::Callback { receiver, hook, .. } => {
+            format!("the answer of `{receiver}`'s `{}` hook", hook.name)
+        }
+        Source::Verifier { .. } => "the stub verifier over `proof`".to_string(),
+    };
+    format!("`{}`: {how} ({})", b.name, b.call)
+}
+
 fn msg_rs(ir: &Ir) -> String {
+    let mut structs = String::new();
+    for t in &ir.types {
+        let _ = write!(
+            structs,
+            "\n/// The struct `{}`; a missing field is its zero.\n#[cw_serde]\n#[derive(Default)]\n#[serde(default, deny_unknown_fields)]\npub struct {} {{\n",
+            t.name,
+            camel(&t.name)
+        );
+        for (f, ft) in &t.fields {
+            let _ = writeln!(structs, "    pub {}: {},", snake(f), val_ty(ir, *ft));
+        }
+        structs.push_str("}\n");
+    }
     let mut exec = String::new();
     for a in &ir.actions {
         let _ = writeln!(exec, "    /// Fires `{}`.", a.id);
+        if let Some(m) = a.access.modifier() {
+            let r = match &a.access {
+                crate::ir::Access::Role(_, w) => format!("({w})"),
+                _ => String::new(),
+            };
+            let _ = writeln!(exec, "    ///\n    /// Access: `{m}{r}`.");
+        }
         if !a.guard.is_empty() {
             let _ = writeln!(exec, "    ///\n    /// Guard: `{}`", a.guard);
         }
-        if a.privileged {
-            let _ = writeln!(exec, "    ///\n    /// Admin only.");
+        if !a.bindings.is_empty() {
+            let _ = writeln!(exec, "    ///\n    /// Bindings:");
+            for b in &a.bindings {
+                let _ = writeln!(exec, "    /// - {}", source_doc(b));
+            }
         }
         if !a.effects.is_empty() {
             let _ = writeln!(exec, "    ///\n    /// Arcs:");
@@ -344,16 +915,64 @@ fn msg_rs(ir: &Ir) -> String {
                 let _ = writeln!(exec, "    /// - `{}`", effect_doc(e));
             }
         }
-        if a.params.is_empty() {
+        let extra = extra_fields(a);
+        if a.params.is_empty() && extra.is_empty() {
             let _ = writeln!(exec, "    {} {{}},", camel(&a.id));
         } else {
             let _ = writeln!(exec, "    {} {{", camel(&a.id));
             for p in &a.params {
-                let _ = writeln!(exec, "        {}: {},", snake(&p.name), val_ty(p.ty));
+                let _ = writeln!(exec, "        {}: {},", snake(&p.name), val_ty(ir, p.ty));
+            }
+            for f in extra {
+                let _ = writeln!(exec, "        {f}: Binary,");
             }
             let _ = writeln!(exec, "    }},");
         }
     }
+    let mut receiver = String::new();
+    let mut hooks = BTreeSet::new();
+    for a in &ir.actions {
+        for b in &a.bindings {
+            if let Source::Callback { hook, .. } = &b.source {
+                if hooks.insert(hook.name.clone()) {
+                    let _ = writeln!(
+                        receiver,
+                        "    /// `{}`: answer with an `accepted` attribute `{}`.\n    {} {{",
+                        hook.name,
+                        hook.name,
+                        camel(&hook.name)
+                    );
+                    for (f, arg) in &hook.args {
+                        let t = match arg {
+                            HookArg::Data => "Binary".to_string(),
+                            HookArg::Param(p) => val_ty(
+                                ir,
+                                a.params.iter().find(|x| &x.name == p).expect("param").ty,
+                            ),
+                            _ => "String".into(),
+                        };
+                        let _ = writeln!(receiver, "        {}: {t},", snake(f));
+                    }
+                    receiver.push_str("    },\n");
+                }
+            }
+        }
+    }
+    let receiver = if receiver.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"
+/// The message a callback sends the receiver (the analogue of the Solidity
+/// receiver hooks; CW20's `Cw20ReceiveMsg` plays this part for ERC-1363).
+/// A receiver accepts by answering with a `wasm` event attribute `accepted`
+/// whose value is the hook's name; an error or any other answer refuses.
+#[cw_serde]
+pub enum ReceiverMsg {{
+{receiver}}}
+"#
+        )
+    };
     let mut query = String::new();
     for s in &ir.states {
         let _ = writeln!(
@@ -367,8 +986,8 @@ fn msg_rs(ir: &Ir) -> String {
             }
         );
         let rt = match s.ty.value() {
-            Scalar::Uint => "cosmwasm_std::Uint256",
-            t => val_ty(t),
+            Scalar::Uint => "cosmwasm_std::Uint256".to_string(),
+            t => val_ty(ir, t),
         };
         let _ = writeln!(query, "    #[returns({rt})]");
         if s.ty.keys().is_empty() {
@@ -376,29 +995,42 @@ fn msg_rs(ir: &Ir) -> String {
         } else {
             let _ = writeln!(query, "    {} {{", camel(&s.id));
             for (i, k) in s.ty.keys().iter().enumerate() {
-                let _ = writeln!(query, "        key{i}: {},", val_ty(*k));
+                let _ = writeln!(query, "        key{i}: {},", val_ty(ir, *k));
             }
             let _ = writeln!(query, "    }},");
         }
     }
+    let mut inst = String::new();
+    for g in &ir.genesis {
+        let _ = writeln!(
+            inst,
+            "    /// Genesis parameter `{}`.\n    pub {}: {},",
+            g.name,
+            snake(&g.name),
+            val_ty(ir, g.ty)
+        );
+    }
     let body = format!(
         r#"
-/// `admin` may fire the admin-only transitions; it defaults to the sender.
+/// The deployment's genesis parameters (the schema's `genesis`): `$name`
+/// in a state's initial value is this field.
 #[cw_serde]
+#[serde(deny_unknown_fields)]
 pub struct InstantiateMsg {{
-    pub admin: Option<String>,
-}}
-
+{inst}}}
+{structs}
 /// One variant per transition. An address is a bech32 string; the empty
-/// string is `address(0)`.
+/// string is `address(0)`. A field the transition does not take is
+/// refused (`deny_unknown_fields`), as pflow refuses an unknown binding.
 #[cw_serde]
+#[serde(deny_unknown_fields)]
 pub enum ExecuteMsg {{
 {exec}}}
-
+{receiver}
 #[cw_serde]
 #[derive(QueryResponses)]
 pub enum QueryMsg {{
-    /// The whole marking: every state's non-default entries.
+    /// The whole marking: every state's non-zero entries.
     #[returns(MarkingResponse)]
     Marking {{}},
     /// What this contract implements.
@@ -406,9 +1038,10 @@ pub enum QueryMsg {{
     Model {{}},
 {query}}}
 
-/// The marking, every value rendered as text: a `uint256` in decimal, an
-/// address as its string, a bool as `true`. Entries at their default value
-/// (0, `address(0)`, `false`) are absent.
+/// The marking, every value rendered as text: an integer in decimal, an
+/// address or a bytes32 as its string, a bool as `true`, a struct as its
+/// JSON. Entries at their zero value (0, `address(0)`, the zero bytes32,
+/// `false`, a struct of zeros) are absent.
 #[cw_serde]
 pub struct MarkingResponse {{
     pub states: Vec<StateEntries>,
@@ -432,37 +1065,70 @@ pub struct ModelResponse {{
     pub name: String,
     pub version: String,
     pub cid: String,
-    pub admin: String,
 }}
 "#
     );
+    let scan = body.replace("cosmwasm_std::Uint256", "");
     format!(
         "{}\nuse cosmwasm_schema::{{cw_serde, QueryResponses}};\n{}{}",
         header(ir),
-        // Uint256 in the messages themselves; `#[returns]` names it in full
-        // (QueryResponses only reads it off wasm32).
-        imports(
-            "cosmwasm_std",
-            &["Uint256"],
-            &(exec.clone() + &query.replace("cosmwasm_std::Uint256", ""))
-        ),
+        imports("cosmwasm_std", &["Binary", "Uint256"], &scan),
         body
     )
+}
+
+/// The states a guard, an access rule or a view reads through `read_*`.
+fn guard_reads(ir: &Ir) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut visit = |n: &Node| {
+        n.walk(&mut |x| {
+            if let Node::Identifier(i) = x {
+                if ir.state(i).is_some() {
+                    out.insert(i.clone());
+                }
+            }
+        })
+    };
+    for a in &ir.actions {
+        for c in &a.clauses {
+            visit(c);
+        }
+        if let crate::ir::Access::Role(r, _) = &a.access {
+            visit(r);
+        }
+    }
+    out
 }
 
 fn state_rs(ir: &Ir) -> String {
     let mut b = String::new();
     b.push_str(
         r#"
-/// Who may fire the admin-only transitions.
-pub const ADMIN: Item<String> = Item::new("pflow:admin");
 /// Events emitted so far; each event carries its number as `seq`.
 pub const SEQ: Item<u64> = Item::new("pflow:seq");
 "#,
     );
+    if needs(ir).callbacks {
+        b.push_str(
+            r#"
+/// A receiver callback in flight: settled by `reply`.
+#[cw_serde]
+pub struct Pending {
+    pub action: String,
+    pub clause: u32,
+    pub expr: String,
+    pub receiver: String,
+    pub hook: String,
+}
+
+pub const PENDING: Item<Pending> = Item::new("pflow:pending");
+"#,
+        );
+    }
+    let reads = guard_reads(ir);
     for s in &ir.states {
         let c = konst(&s.id);
-        let vt = val_ty(s.ty.value());
+        let vt = val_ty(ir, s.ty.value());
         let kind = match s.ty {
             StateTy::Token => "token place",
             StateTy::Scalar(_) => "scalar",
@@ -471,9 +1137,14 @@ pub const SEQ: Item<u64> = Item::new("pflow:seq");
         let keys = s.ty.keys();
         let _ = write!(
             b,
-            "\n/// `{}` ({kind}{}).\n",
+            "\n/// `{}` ({kind}{}{}).\n",
             s.id,
-            if s.exported { ", exported" } else { "" }
+            if s.exported { ", exported" } else { "" },
+            if s.capacity > 0 {
+                format!(", capacity {}", s.capacity)
+            } else {
+                String::new()
+            }
         );
         if keys.is_empty() {
             let _ = writeln!(b, "pub const {c}: Item<{vt}> = Item::new({});", q(&s.id));
@@ -493,7 +1164,7 @@ pub const SEQ: Item<u64> = Item::new("pflow:seq");
         let params: String = keys
             .iter()
             .enumerate()
-            .map(|(i, k)| format!(", k{i}: {}", key_param_ty(*k).expect("checked")))
+            .map(|(i, k)| format!(", k{i}: {}", key_param_ty(*k)))
             .collect();
         let kexpr: Vec<String> = keys
             .iter()
@@ -505,15 +1176,20 @@ pub const SEQ: Item<u64> = Item::new("pflow:seq");
             1 => format!(", {}", kexpr[0]),
             _ => format!(", ({})", kexpr.join(", ")),
         };
+        let zero = match s.ty.value() {
+            Scalar::Bytes32 => ".unwrap_or_else(|| pflow::ZERO_BYTES32.to_string())",
+            _ => ".unwrap_or_default()",
+        };
+        let f = fname(&s.id);
         let _ = write!(
             b,
             r#"
-/// Reads `{id}`; an absent entry is the default.
+/// Reads `{id}`; an absent entry is the zero value.
 pub fn load_{f}(storage: &dyn Storage{params}) -> StdResult<{vt}> {{
-    Ok({c}.may_load(storage{kexpr})?.unwrap_or_default())
+    Ok({c}.may_load(storage{kexpr})?{zero})
 }}
 
-/// Writes `{id}`; the default value removes the entry.
+/// Writes `{id}`; the zero value removes the entry.
 pub fn store_{f}(storage: &mut dyn Storage{params}, v: {vt}) -> StdResult<()> {{
     if {def} {{
         {c}.remove(storage{kexpr});
@@ -524,12 +1200,52 @@ pub fn store_{f}(storage: &mut dyn Storage{params}, v: {vt}) -> StdResult<()> {{
 }}
 "#,
             id = s.id,
-            f = snake(&s.id).trim_end_matches('_'),
-            def = is_default("v", s.ty.value()),
+            def = is_default(ir, "v", s.ty.value()),
         );
+        if reads.contains(&s.id) {
+            let gparams: String = keys
+                .iter()
+                .enumerate()
+                .map(|(i, k)| {
+                    format!(
+                        ", k{i}: G<{}>",
+                        if *k == Scalar::Uint { "i64" } else { "String" }
+                    )
+                })
+                .collect();
+            let mut prep = String::new();
+            let mut args = String::new();
+            for (i, k) in keys.iter().enumerate() {
+                if *k == Scalar::Uint {
+                    let _ = writeln!(prep, "    let k{i} = pflow::ukey(k{i})?;");
+                    let _ = write!(args, ", k{i}");
+                } else {
+                    let _ = writeln!(prep, "    let k{i} = k{i}?;");
+                    let _ = write!(args, ", &k{i}");
+                }
+            }
+            let gt = guard_ty(ir, s.ty.value());
+            let conv = if s.ty.value() == Scalar::Uint {
+                format!("pflow::int_of(load_{f}(st{args})?)")
+            } else {
+                format!("Ok(load_{f}(st{args})?)")
+            };
+            let _ = write!(
+                b,
+                r#"
+/// `{id}` as a guard reads it.
+pub fn read_{f}(st: &dyn Storage{gparams}) -> G<{gt}> {{
+{prep}    {conv}
+}}
+"#,
+                id = s.id,
+            );
+        }
     }
-    b.push_str(
-        r#"
+    let uses_uint_key = ir.states.iter().any(|s| s.ty.keys().contains(&Scalar::Uint));
+    if uses_uint_key {
+        b.push_str(
+            r#"
 /// A `uint256` map key back from its 32 big-endian bytes.
 pub fn uint_key(k: &[u8]) -> StdResult<Uint256> {
     let b: [u8; 32] = k
@@ -538,230 +1254,297 @@ pub fn uint_key(k: &[u8]) -> StdResult<Uint256> {
     Ok(Uint256::from_be_bytes(b))
 }
 "#,
-    );
-    let uses_uint_key = ir
-        .states
-        .iter()
-        .any(|s| s.ty.keys().contains(&Scalar::Uint));
-    if !uses_uint_key {
-        // Keep the file free of dead code.
-        let i = b
-            .find("\n/// A `uint256` map key back")
-            .expect("just written");
-        b.truncate(i + 1);
+        );
     }
+    let struct_names: Vec<String> = ir.types.iter().map(|t| camel(&t.name)).collect();
+    let struct_refs: Vec<&str> = struct_names.iter().map(String::as_str).collect();
     format!(
-        "{}\n{}{}{}",
+        "{}\n{}{}{}{}{}{}",
         header(ir),
+        imports("cosmwasm_schema", &["cw_serde"], &b),
         imports(
             "cosmwasm_std",
             &["StdError", "StdResult", "Storage", "Uint256"],
             &b
         ),
         imports("cw_storage_plus", &["Item", "Map"], &b),
+        imports("crate::msg", &struct_refs, &b),
+        if uses(&b, "pflow") {
+            if uses(&b, "G") {
+                "use crate::pflow::{self, G};\n"
+            } else {
+                "use crate::pflow;\n"
+            }
+        } else {
+            ""
+        },
         b
     )
 }
 
-/// Binding strength in the guard grammar (and Rust's, for these operators).
-fn prec(op: &str) -> u8 {
-    binary_precedence(op).expect("parser emits binary operators only")
-}
-
-struct Rx<'a> {
+/// Writes guard expressions as Rust over `pflow::G` values.
+struct Gx<'a> {
     ir: &'a Ir,
-    action: &'a str,
-    clause: usize,
-    clause_text: String,
+    a: &'a ActionIr,
 }
 
-impl Rx<'_> {
-    fn fail(&self) -> String {
-        format!(
-            "guard_failed({}, {}, {})",
-            q(self.action),
-            self.clause,
-            q(&self.clause_text)
-        )
+impl Gx<'_> {
+    fn param(&self, n: &str) -> Option<Scalar> {
+        self.a.params.iter().find(|p| p.name == n).map(|p| p.ty)
     }
 
-    fn wrap(&self, e: &Node) -> String {
+    fn ty_of(&self, e: &Node) -> Option<Scalar> {
         match e {
-            Node::Binary { .. } => format!("({})", self.rx(e)),
-            _ => self.rx(e),
+            Node::Identifier(n) if n == "caller" => Some(Scalar::Addr),
+            Node::Identifier(n) => self
+                .ir
+                .state(n)
+                .map(|s| s.ty.value())
+                .or_else(|| self.a.binding(n).map(|b| b.ty))
+                .or_else(|| self.param(n)),
+            Node::Index { .. } => {
+                let (root, _) = guard::index_chain(e)?;
+                Some(self.ir.state(root)?.ty.value())
+            }
+            Node::Field { object, field } => match self.ty_of(object)? {
+                Scalar::Struct(i) => self.ir.types[i]
+                    .fields
+                    .iter()
+                    .find(|(f, _)| f == field)
+                    .map(|(_, t)| *t),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
-    /// A Rust expression for a typed guard expression (`st` is the storage).
-    fn rx(&self, e: &Node) -> String {
+    /// A Rust expression of type `G<T>` for a typed guard expression.
+    fn x(&self, e: &Node) -> String {
         match e {
-            Node::Number(n) => format!("Uint256::from({}u128)", guard::int(*n)),
-            Node::Bool(b) => b.to_string(),
-            Node::Call { .. } => "\"\"".into(), // address(0)
-            Node::Identifier(n) if n == "caller" => "caller".into(),
-            Node::Identifier(n) => match self.ir.state(n) {
-                Some(s) => format!("load_{}(st)?", snake(&s.id).trim_end_matches('_')),
-                None => snake(n),
+            Node::Number(n) => format!("Ok({n}i64)"),
+            Node::Bool(b) => format!("Ok({b})"),
+            Node::Str(s) => format!("Ok(String::from({s:?}))"),
+            Node::Call { .. } if guard::is_zero_address(e) => "Ok(String::new())".into(),
+            Node::Call { func, args } if func == "len" => match &args[0] {
+                Node::Identifier(n) => format!("Ok({}.len() as i64)", snake(n)),
+                other => format!("{}.map(|v| v.len() as i64)", self.x(other)),
             },
+            Node::Identifier(n) if n == "caller" => "Ok(caller.clone())".into(),
+            Node::Identifier(n) => {
+                if let Some(s) = self.ir.state(n) {
+                    return format!("read_{}(st)", fname(&s.id));
+                }
+                if self.a.binding(n).is_some() {
+                    return format!("Ok({})", snake(n));
+                }
+                match self.param(n).expect("typed") {
+                    Scalar::Uint => format!("pflow::int_of({})", snake(n)),
+                    Scalar::Bool => format!("Ok({})", snake(n)),
+                    _ => format!("Ok({}.clone())", snake(n)),
+                }
+            }
             Node::Index { .. } => {
                 let (root, keys) = guard::index_chain(e).expect("typed");
                 let s = self.ir.state(root).expect("typed");
-                let mut args = String::new();
-                for (k, kt) in keys.iter().zip(s.ty.keys()) {
-                    match kt {
-                        Scalar::Addr => {
-                            let _ = write!(args, ", &{}", self.wrap(k));
-                        }
-                        _ => {
-                            let _ = write!(args, ", {}", self.wrap(k));
-                        }
-                    }
-                }
-                format!("load_{}(st{args})?", snake(&s.id).trim_end_matches('_'))
+                let args: String = keys.iter().map(|k| format!(", {}", self.x(k))).collect();
+                format!("read_{}(st{args})", fname(&s.id))
             }
-            Node::Unary { operand, .. } => format!("!{}", self.wrap(operand)), // `!`: typing admits no other
-            Node::Binary { op, left, right } => match op.as_str() {
-                "+" | "-" | "*" => {
-                    let m = match op.as_str() {
-                        "+" => "checked_add",
-                        "-" => "checked_sub",
-                        _ => "checked_mul",
-                    };
-                    format!(
-                        "{}.{m}({}).map_err(|_| {})?",
-                        self.wrap(left),
-                        self.rx(right),
-                        self.fail()
-                    )
+            Node::Field { object, field } => {
+                let o = self.x(object);
+                match self.ty_of(e) {
+                    Some(Scalar::Uint) => {
+                        format!("{o}.and_then(|s| pflow::int_of(s.{}))", snake(field))
+                    }
+                    Some(Scalar::Bool) => format!("{o}.map(|s| s.{})", snake(field)),
+                    _ => format!("{o}.map(|s| s.{}.clone())", snake(field)),
                 }
-                "==" | "!=" if guard::is_zero_address(left) || guard::is_zero_address(right) => {
-                    // x == address(0): the empty string.
-                    let x = if guard::is_zero_address(left) {
-                        right
-                    } else {
-                        left
-                    };
-                    let neg = if op == "!=" { "!" } else { "" };
-                    format!("{neg}{}.is_empty()", self.wrap(x))
-                }
-                _ => {
-                    // Parenthesise a side only where Rust's precedence (the
-                    // guard language's) needs it, and && inside ||.
-                    let side = |x: &Node, right: bool| match x {
-                        Node::Binary { op: xop, .. } => {
-                            let (p, xp) = (prec(op), prec(xop));
-                            if xp < p
-                                || (right && xp == p)
-                                || (op == "||" && xop == "&&")
-                                || (guard::is_comparison(op) && guard::is_comparison(xop))
-                            {
-                                format!("({})", self.rx(x))
-                            } else {
-                                self.rx(x)
-                            }
-                        }
-                        _ => self.rx(x),
-                    };
-                    format!("{} {op} {}", side(left, false), side(right, true))
-                }
-            },
-            // guard::parse refuses the rest before typing.
+            }
+            Node::Unary { op, operand } if op == "!" => {
+                format!("pflow::not({})", self.x(operand))
+            }
+            Node::Unary { operand, .. } => format!("pflow::neg({})", self.x(operand)),
+            Node::Binary { op, left, right } => {
+                let (l, r) = (self.x(left), self.x(right));
+                let f = match op.as_str() {
+                    "&&" => return format!("pflow::and({l}, || {r})"),
+                    "||" => return format!("pflow::or({l}, || {r})"),
+                    "+" => "add",
+                    "-" => "sub",
+                    "*" => "mul",
+                    "/" => "div",
+                    "%" => "rem",
+                    "<" => "lt",
+                    "<=" => "le",
+                    ">" => "gt",
+                    ">=" => "ge",
+                    "==" => "eq",
+                    "!=" => "ne",
+                    o => unreachable!("typed: operator {o}"),
+                };
+                format!("pflow::{f}({l}, {r})")
+            }
             other => unreachable!("untyped guard node {other}"),
         }
     }
 }
 
-fn key_arg(o: &Operand, t: Scalar) -> String {
+fn key_arg(o: &Operand, t: Scalar, elem: bool) -> String {
     match (o, t) {
         (Operand::Caller, _) => "&caller".into(),
-        (Operand::Param(p), Scalar::Addr) => format!("&{}", snake(p)),
-        (Operand::Param(p), _) => snake(p),
+        (Operand::Param(p), Scalar::Uint) if elem => format!("{}[i]", snake(p)),
+        (Operand::Param(p), Scalar::Uint) => snake(p),
+        (Operand::Param(p), _) => format!("&{}", snake(p)),
         (Operand::Lit(n), _) => format!("Uint256::from({n}u128)"),
         (Operand::BoolLit(b), _) => b.to_string(),
+        (Operand::Zero, _) => "\"\"".into(),
     }
 }
 
-fn value_arg(o: &Operand, t: Scalar) -> String {
+fn value_arg(o: &Operand, t: Scalar, elem: bool) -> String {
     match (o, t) {
         (Operand::Caller, _) => "caller.clone()".into(),
-        (Operand::Param(p), Scalar::Addr) => format!("{}.clone()", snake(p)),
-        (Operand::Param(p), _) => snake(p),
+        (Operand::Param(p), Scalar::Uint) if elem => format!("{}[i]", snake(p)),
+        (Operand::Param(p), Scalar::Uint | Scalar::Bool) => snake(p),
+        (Operand::Param(p), _) => format!("{}.clone()", snake(p)),
         (Operand::Lit(n), _) => format!("Uint256::from({n}u128)"),
         (Operand::BoolLit(b), _) => b.to_string(),
+        (Operand::Zero, _) => "String::new()".into(),
     }
 }
 
-fn keys_args(s: &StateIr, keys: &[Operand]) -> String {
+fn keys_args(a: &ActionIr, s: &StateIr, keys: &[Operand]) -> String {
     keys.iter()
         .zip(s.ty.keys())
-        .map(|(k, t)| format!(", {}", key_arg(k, *t)))
+        .map(|(k, t)| format!(", {}", key_arg(k, *t, is_list(a, k))))
         .collect()
 }
 
-fn action_fn(ir: &Ir, a: &ActionIr) -> String {
+fn is_list(a: &ActionIr, o: &Operand) -> bool {
+    matches!(o, Operand::Param(p) if a.params.iter().any(|x| &x.name == p && x.ty == Scalar::Uints))
+}
+
+/// The attribute value an event carries for an operand.
+fn attr_value(ir: &Ir, a: &ActionIr, o: &Operand) -> String {
+    match o {
+        Operand::Caller => "caller.clone()".into(),
+        Operand::Zero => "String::new()".into(),
+        Operand::Lit(n) => format!("{n:?}"),
+        Operand::BoolLit(b) => format!("{:?}", b.to_string()),
+        Operand::Param(p) => {
+            let n = snake(p);
+            match a.params.iter().find(|x| &x.name == p).map(|x| x.ty) {
+                Some(Scalar::Addr | Scalar::Bytes32) => format!("{n}.clone()"),
+                Some(Scalar::Uints) => {
+                    format!("{n}.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(\",\")")
+                }
+                Some(Scalar::Struct(_)) => format!("to_json_string(&{n})?"),
+                _ => {
+                    let _ = ir;
+                    format!("{n}.to_string()")
+                }
+            }
+        }
+    }
+}
+
+fn action_fn(ir: &Ir, schema_errors: &BTreeSet<String>, a: &ActionIr) -> String {
     let mut b = String::new();
-    let f = snake(&a.id);
-    let fname = f.trim_end_matches('_');
-    let params: String = a
+    let f = fname(&a.id);
+    let extra = extra_fields(a);
+    let uses_env = a.bindings.iter().any(|b| {
+        matches!(
+            b.source,
+            Source::Clock | Source::Vested { .. } | Source::Permit { .. }
+        )
+    });
+    let mut params: String = a
         .params
         .iter()
-        .map(|p| format!(", {}: {}", snake(&p.name), val_ty(p.ty)))
+        .map(|p| format!(", {}: {}", snake(&p.name), val_ty(ir, p.ty)))
         .collect();
+    for x in &extra {
+        let _ = write!(params, ", {x}: Binary");
+    }
+    let n_args = a.params.len() + extra.len() + 3;
+    let mut allows = Vec::new();
+    if n_args > 7 {
+        allows.push("clippy::too_many_arguments");
+    }
+    if a.effects.iter().any(|e| e.batch()) {
+        allows.push("clippy::needless_range_loop");
+    }
+    let allow = if allows.is_empty() {
+        String::new()
+    } else {
+        format!("#[allow({})]\n", allows.join(", "))
+    };
     let _ = write!(
         b,
-        "\n/// `{id}`{guard}.\n{allow}pub fn execute_{fname}(deps: DepsMut, info: MessageInfo{params}) -> Result<Response, ContractError> {{\n    let caller = info.sender.to_string();\n",
+        "\n/// `{id}`{guard}.\n{allow}pub fn execute_{f}(deps: DepsMut, {env}: Env, info: MessageInfo{params}) -> Result<Response, ContractError> {{\n    let caller = info.sender.to_string();\n",
         id = a.id,
         guard = if a.guard.is_empty() { String::new() } else { format!(": guard `{}`", a.guard) },
-        allow = if a.params.len() + 2 > 7 { "#[allow(clippy::too_many_arguments)]\n" } else { "" },
+        env = if uses_env { "env" } else { "_env" },
     );
+
+    // The message is well formed.
+    let mut wf = String::new();
     for p in &a.params {
-        if p.ty == Scalar::Addr {
-            let n = snake(&p.name);
-            let _ = writeln!(b, "    let {n} = valid_addr(deps.api, {n})?;");
-        }
-    }
-    if a.privileged {
-        let _ = write!(
-            b,
-            "\n    // Admin only.\n    if caller != ADMIN.load(deps.storage)? {{\n        return Err(ContractError::Unauthorized {{ action: {}.into() }});\n    }}\n",
-            q(&a.id)
-        );
-    }
-    if !a.clauses.is_empty() {
-        let mut checks = String::new();
-        for (i, c) in a.clauses.iter().enumerate() {
-            let rx = Rx {
-                ir,
-                action: &a.id,
-                clause: i,
-                clause_text: guard::text(c).to_string(),
-            };
-            let cond = rx.rx(c);
-            let cond = match c {
-                Node::Binary { op, left, right }
-                    if op == "!="
-                        && (guard::is_zero_address(left) || guard::is_zero_address(right)) =>
-                {
-                    cond.trim_start_matches('!').to_string()
+        let n = snake(&p.name);
+        let qn = q(&p.name);
+        match p.ty {
+            Scalar::Addr => {
+                let _ = writeln!(wf, "    let {n} = pflow::valid_addr(deps.api, {qn}, {n})?;");
+            }
+            Scalar::Uint => {
+                let _ = writeln!(wf, "    pflow::check_int({qn}, {n})?;");
+            }
+            Scalar::Uints => {
+                let _ = writeln!(wf, "    pflow::check_ints({qn}, &{n})?;");
+            }
+            Scalar::Bytes32 => {
+                let _ = writeln!(wf, "    pflow::check_bytes32({qn}, &{n})?;");
+            }
+            Scalar::Struct(i) => {
+                for (fld, ft) in &ir.types[i].fields {
+                    let path = format!("{}.{}", p.name, fld);
+                    match ft {
+                        Scalar::Uint => {
+                            let _ = writeln!(
+                                wf,
+                                "    pflow::check_int({}, {n}.{})?;",
+                                q(&path),
+                                snake(fld)
+                            );
+                        }
+                        Scalar::Bytes32 => {
+                            let _ = writeln!(
+                                wf,
+                                "    pflow::check_bytes32({}, &{n}.{})?;",
+                                q(&path),
+                                snake(fld)
+                            );
+                        }
+                        Scalar::Addr => {
+                            let _ = writeln!(
+                                wf,
+                                "    let {n} = {{\n        let mut s = {n};\n        s.{f} = pflow::valid_addr(deps.api, {}, s.{f})?;\n        s\n    }};",
+                                q(&path),
+                                f = snake(fld)
+                            );
+                        }
+                        _ => {}
+                    }
                 }
-                Node::Binary { .. } if cond.starts_with('!') || cond.ends_with(".is_empty()") => {
-                    format!("!{cond}")
-                }
-                Node::Binary { .. } => format!("!({cond})"),
-                _ => format!("!{cond}"),
-            };
-            let _ = write!(
-                checks,
-                "    if {cond} {{\n        return Err({});\n    }}\n",
-                rx.fail()
-            );
+            }
+            Scalar::Bool => {}
         }
-        b.push_str("\n    // Guard, one check per && clause.\n");
-        if checks.contains("(st") {
-            b.push_str("    let st: &dyn Storage = deps.storage;\n");
-        }
-        b.push_str(&checks);
     }
+    if !wf.is_empty() {
+        b.push_str("\n    // The message is well formed.\n");
+        b.push_str(&wf);
+    }
+
+    // Enablement: token arcs, then capacities.
     let token_ins: Vec<&Effect> = a
         .effects
         .iter()
@@ -776,200 +1559,651 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
                 kind,
             } = e
             {
-                let cmp = if *kind == ArcType::Inhibitor {
-                    ">="
+                let (cmp, err) = if *kind == ArcType::Inhibitor {
+                    (">=", "Inhibited")
                 } else {
-                    "<"
+                    ("<", "InsufficientTokens")
                 };
                 let _ = write!(
                     b,
-                    "    if load_{}(deps.storage)? {cmp} Uint256::from({weight}u128) {{\n        return Err(ContractError::NotEnabled {{ action: {}.into() }});\n    }}\n",
-                    snake(place).trim_end_matches('_'),
-                    q(&a.id)
+                    "    if load_{}(deps.storage)? {cmp} Uint256::from({weight}u128) {{\n        return Err(ContractError::{err} {{ action: {}.into(), state: {}.into() }});\n    }}\n",
+                    fname(place),
+                    q(&a.id),
+                    q(place)
                 );
             }
         }
     }
+    let mut caps = String::new();
+    for s in ir.states.iter().filter(|s| s.capacity > 0) {
+        let (mut consumed, mut produced) = (0u128, 0u128);
+        for e in &a.effects {
+            match e {
+                Effect::TokenIn {
+                    place,
+                    weight,
+                    kind: ArcType::Normal,
+                } if *place == s.id => consumed += weight,
+                Effect::TokenOut { place, weight } if *place == s.id => produced += weight,
+                _ => {}
+            }
+        }
+        if produced > consumed {
+            let _ = write!(
+                caps,
+                "    if load_{}(deps.storage)? + Uint256::from({}u128) > Uint256::from({}u128) {{\n        return Err(ContractError::CapacityExceeded {{ action: {}.into(), state: {}.into() }});\n    }}\n",
+                fname(&s.id),
+                produced - consumed,
+                s.capacity,
+                q(&a.id),
+                q(&s.id)
+            );
+        }
+    }
+    if !caps.is_empty() {
+        b.push_str("\n    // No token place ends above its capacity.\n");
+        b.push_str(&caps);
+    }
+
+    let gx = Gx { ir, a };
+    let st_needed = |code: &str| code.contains("(st") || code.contains("(st,");
+
+    // Access.
+    match &a.access {
+        crate::ir::Access::Anyone => {}
+        crate::ir::Access::Owner => {
+            let _ = write!(
+                b,
+                "\n    // Access: onlyOwner.\n    if caller != load_owner(deps.storage)? {{\n        return Err(ContractError::OwnableUnauthorizedAccount {{\n            action: {}.into(),\n            account: caller,\n        }});\n    }}\n",
+                q(&a.id)
+            );
+        }
+        crate::ir::Access::Role(r, written) => {
+            let rx = gx.x(r);
+            let st = if st_needed(&rx) {
+                "    let st: &dyn Storage = deps.storage;\n"
+            } else {
+                ""
+            };
+            let _ = write!(
+                b,
+                "\n    // Access: onlyRole({written}).\n{st}    let needed_role = match pflow::clause({rx}.map(|_| true).and(Ok(true)))? {{\n        _ => {rx2},\n    }};\n",
+                rx2 = "unreachable!()",
+            );
+            // Rewritten below without the placeholder.
+            let start = b.rfind("    let needed_role = ").expect("just written");
+            b.truncate(start);
+            let _ = write!(
+                b,
+                "    let needed_role: String = match {rx} {{\n        Ok(r) => r,\n        Err(pflow::Gx::Eval(detail)) => {{\n            return Err(ContractError::GuardError {{ action: {qa}.into(), detail }})\n        }}\n        Err(pflow::Gx::Std(e)) => return Err(e.into()),\n    }};\n    if !load_roles(deps.storage, &needed_role, &caller)? {{\n        return Err(ContractError::AccessControlUnauthorizedAccount {{\n            action: {qa}.into(),\n            account: caller,\n            needed_role,\n        }});\n    }}\n",
+                qa = q(&a.id)
+            );
+        }
+    }
+
+    // Declared bindings.
+    let mut binds = String::new();
+    for bd in &a.bindings {
+        let v = snake(&bd.name);
+        let _ = writeln!(binds, "    // {}", source_doc(bd).replace('\n', " "));
+        match &bd.source {
+            Source::Clock => {
+                let _ = writeln!(binds, "    let {v}: i64 = pflow::seconds(&env);");
+            }
+            Source::MaxWithdraw {
+                owner,
+                balances,
+                total_assets,
+                total_supply,
+            } => {
+                let _ = writeln!(
+                    binds,
+                    "    let {v}: i64 = pflow::view(\n        pflow::div(\n            pflow::mul(\n                pflow::int_of(load_{}(deps.storage, &{})?),\n                pflow::add(pflow::int_of(load_{}(deps.storage)?), Ok(1)),\n            ),\n            pflow::add(pflow::int_of(load_{}(deps.storage)?), Ok(1)),\n        ),\n        {},\n    )?;",
+                    fname(balances),
+                    snake(owner),
+                    fname(total_assets),
+                    fname(total_supply),
+                    q(&a.id)
+                );
+            }
+            Source::MaxRedeem { owner, balances } => {
+                let _ = writeln!(
+                    binds,
+                    "    let {v}: i64 = pflow::view(pflow::int_of(load_{}(deps.storage, &{})?), {})?;",
+                    fname(balances),
+                    snake(owner),
+                    q(&a.id)
+                );
+            }
+            Source::Vested { schedules, token } => {
+                let _ = writeln!(
+                    binds,
+                    "    let schedule = load_{}(deps.storage, {})?;\n    let {v}: i64 = pflow::view(\n        pflow::vested(\n            schedule.total,\n            schedule.start,\n            schedule.end,\n            schedule.revoked_at,\n            pflow::seconds(&env),\n        ),\n        {},\n    )?;",
+                    fname(schedules),
+                    snake(token),
+                    q(&a.id)
+                );
+            }
+            Source::Permit {
+                owner,
+                spender,
+                value,
+                deadline,
+                nonces,
+            } => {
+                let _ = writeln!(
+                    binds,
+                    "    let {v}: bool = permit::valid(\n        deps.api,\n        &env,\n        MODEL_NAME,\n        &{o},\n        &{s},\n        {val},\n        load_{n}(deps.storage, &{o})?,\n        {d},\n        &pubkey,\n        &signature,\n    )?;",
+                    o = snake(owner),
+                    s = snake(spender),
+                    val = snake(value),
+                    n = fname(nonces),
+                    d = snake(deadline),
+                );
+            }
+            Source::Callback {
+                receiver,
+                eoa_accepts,
+                ..
+            } => {
+                let r = snake(receiver);
+                let _ = writeln!(
+                    binds,
+                    "    // A receiver that is a contract answers through `reply`; {}.\n    let callback = deps.querier.query_wasm_contract_info({r}.clone()).is_ok();\n    let {v}: bool = {};",
+                    if *eoa_accepts {
+                        "any other accepts"
+                    } else {
+                        "any other refuses"
+                    },
+                    if *eoa_accepts { "true" } else { "callback" }
+                );
+            }
+            Source::Verifier { inputs } => {
+                let list: Vec<String> = inputs
+                    .iter()
+                    .map(|i| format!("({}, {}.to_string())", q(i), snake(i)))
+                    .collect();
+                let _ = writeln!(
+                    binds,
+                    "    let {v}: bool = verifier::valid(&proof, &[{}]);",
+                    list.join(", ")
+                );
+            }
+        }
+    }
+    if !binds.is_empty() {
+        b.push_str("\n    // Declared bindings: computed here, never message fields.\n");
+        b.push_str(&binds);
+    }
+
+    // Guard.
+    let callback = a.callback();
+    if !a.clauses.is_empty() {
+        let mut checks = String::new();
+        for (i, c) in a.clauses.iter().enumerate() {
+            let text = &a.clause_texts[i];
+            let _ = writeln!(checks, "    // {i}: {text}");
+            let fail = if text == "callerConfirmation == caller"
+                && schema_errors.contains("AccessControlBadConfirmation")
+            {
+                format!(
+                    "ContractError::AccessControlBadConfirmation {{ action: {}.into(), clause: {i} }}",
+                    q(&a.id)
+                )
+            } else {
+                format!("guard_failed({}, {i}, {})", q(&a.id), q(text))
+            };
+            if matches!(callback, Some((_, k)) if k == i) {
+                // The callback clause: known now unless the receiver is a
+                // contract, whose answer settles it in `reply`.
+                let (bd, _) = callback.expect("matched");
+                let _ = write!(
+                    checks,
+                    "    if !callback && !{} {{\n        return Err({fail});\n    }}\n",
+                    snake(&bd.name)
+                );
+                continue;
+            }
+            let _ = write!(
+                checks,
+                "    match pflow::clause({})? {{\n        Ok(true) => {{}}\n        Ok(false) => return Err({fail}),\n        Err(e) => {{\n            guard_error.get_or_insert(e);\n        }}\n    }}\n",
+                gx.x(c)
+            );
+        }
+        b.push_str("\n    // Guard, one check per && clause; false wins over an error, as in CEL.\n");
+        if st_needed(&checks) {
+            b.push_str("    let st: &dyn Storage = deps.storage;\n");
+        }
+        if checks.contains("guard_error") {
+            b.push_str("    let mut guard_error: Option<String> = None;\n");
+        }
+        b.push_str(&checks);
+        if checks.contains("guard_error") {
+            let _ = write!(
+                b,
+                "    if let Some(detail) = guard_error {{\n        return Err(ContractError::GuardError {{ action: {}.into(), detail }});\n    }}\n",
+                q(&a.id)
+            );
+        }
+    }
+
+    // Effects.
     if !a.effects.is_empty() {
         b.push_str("\n    // Arcs: inputs, then outputs.\n");
     }
     for e in &a.effects {
         let _ = writeln!(b, "    // {}", effect_doc(e));
+        let (open, close, ind) = if e.batch() {
+            let mut lists: Vec<String> = e
+                .keys()
+                .iter()
+                .chain(e.value())
+                .filter(|o| is_list(a, o))
+                .map(|o| match o {
+                    Operand::Param(p) => format!("({}, {}.len())", q(p), snake(p)),
+                    _ => unreachable!("lists are parameters"),
+                })
+                .collect();
+            lists.dedup();
+            (
+                format!(
+                    "    let n = pflow::batch_len(&[{}])?;\n    for i in 0..n {{\n",
+                    lists.join(", ")
+                ),
+                "    }\n".to_string(),
+                "        ",
+            )
+        } else {
+            (String::new(), String::new(), "    ")
+        };
+        b.push_str(&open);
         match e {
             Effect::TokenIn { kind, .. } if *kind != ArcType::Normal => {
-                b.push_str("    // (tests the marking, moves nothing)\n");
+                let _ = writeln!(b, "{ind}// (tests the marking, moves nothing)");
             }
             Effect::TokenIn { place, weight, .. } => {
-                let p = snake(place);
-                let p = p.trim_end_matches('_');
+                let p = fname(place);
                 let _ = write!(
                     b,
-                    "    let v = load_{p}(deps.storage)?\n        .checked_sub(Uint256::from({weight}u128))\n        .map_err(|_| ContractError::NotEnabled {{ action: {}.into() }})?;\n    store_{p}(deps.storage, v)?;\n",
-                    q(&a.id)
-                );
-            }
-            Effect::TokenOut { place, weight } => {
-                let p = snake(place);
-                let p = p.trim_end_matches('_');
-                let _ = write!(
-                    b,
-                    "    let v = load_{p}(deps.storage)?\n        .checked_add(Uint256::from({weight}u128))\n        .map_err(|_| ContractError::Overflow {{ state: {}.into() }})?;\n    store_{p}(deps.storage, v)?;\n",
+                    "{ind}let v = pflow::debit({}, load_{p}(deps.storage)?, Uint256::from({weight}u128))?;\n{ind}store_{p}(deps.storage, v)?;\n",
                     q(place)
                 );
             }
-            Effect::Sub { state, keys, value } | Effect::Add { state, keys, value } => {
+            Effect::TokenOut { place, weight } => {
+                let p = fname(place);
+                let _ = write!(
+                    b,
+                    "{ind}let v = pflow::credit({}, load_{p}(deps.storage)?, Uint256::from({weight}u128))?;\n{ind}store_{p}(deps.storage, v)?;\n",
+                    q(place)
+                );
+            }
+            Effect::Sub {
+                state, keys, value, ..
+            }
+            | Effect::Add {
+                state, keys, value, ..
+            } => {
                 let s = ir.state(state).expect("typed");
-                let f = snake(state);
-                let f = f.trim_end_matches('_');
-                let ka = keys_args(s, keys);
-                let (m, err) = if matches!(e, Effect::Sub { .. }) {
-                    ("checked_sub", "Underflow")
+                let f = fname(state);
+                let ka = keys_args(a, s, keys);
+                let m = if matches!(e, Effect::Sub { .. }) {
+                    "debit"
                 } else {
-                    ("checked_add", "Overflow")
+                    "credit"
                 };
                 let _ = write!(
                     b,
-                    "    let v = load_{f}(deps.storage{ka})?\n        .{m}({})\n        .map_err(|_| ContractError::{err} {{ state: {}.into() }})?;\n    store_{f}(deps.storage{ka}, v)?;\n",
-                    value_arg(value, Scalar::Uint),
-                    q(state)
+                    "{ind}let v = pflow::{m}({}, load_{f}(deps.storage{ka})?, {})?;\n{ind}store_{f}(deps.storage{ka}, v)?;\n",
+                    q(state),
+                    value_arg(value, Scalar::Uint, is_list(a, value)),
                 );
             }
-            Effect::Clear { state, keys } => {
+            Effect::Clear { state, keys, .. } => {
                 let s = ir.state(state).expect("typed");
-                let f = snake(state);
-                let ka = keys_args(s, keys);
+                let ka = keys_args(a, s, keys);
                 let def = match s.ty.value() {
-                    Scalar::Addr => "String::new()",
-                    Scalar::Bool => "false",
-                    Scalar::Uint => "Uint256::zero()",
+                    Scalar::Addr => "String::new()".to_string(),
+                    Scalar::Bytes32 => "pflow::ZERO_BYTES32.to_string()".to_string(),
+                    Scalar::Bool => "false".to_string(),
+                    Scalar::Uint => "Uint256::zero()".to_string(),
+                    t => format!("{}::default()", val_ty(ir, t)),
                 };
-                let _ = writeln!(
-                    b,
-                    "    store_{}(deps.storage{ka}, {def})?;",
-                    f.trim_end_matches('_')
-                );
+                let _ = writeln!(b, "{ind}store_{}(deps.storage{ka}, {def})?;", fname(state));
             }
-            Effect::Set { state, keys, value } => {
+            Effect::Set {
+                state, keys, value, ..
+            } => {
                 let s = ir.state(state).expect("typed");
-                let f = snake(state);
-                let ka = keys_args(s, keys);
+                let ka = keys_args(a, s, keys);
                 let _ = writeln!(
                     b,
-                    "    store_{}(deps.storage{ka}, {})?;",
-                    f.trim_end_matches('_'),
-                    value_arg(value, s.ty.value())
+                    "{ind}store_{}(deps.storage{ka}, {})?;",
+                    fname(state),
+                    value_arg(value, s.ty.value(), false)
                 );
             }
         }
+        b.push_str(&close);
     }
+
+    // The event.
     let mut attrs = String::new();
-    for p in &a.params {
-        let n = snake(&p.name);
-        let v = match p.ty {
-            Scalar::Addr => n,
-            _ => format!("{n}.to_string()"),
-        };
-        let _ = write!(
-            attrs,
-            "\n                .add_attribute({}, {v})",
-            q(&p.name)
-        );
+    match &a.event_attrs {
+        Some(list) => {
+            for (name, o) in list {
+                let _ = write!(
+                    attrs,
+                    "\n                .add_attribute({}, {})",
+                    q(name),
+                    attr_value(ir, a, o)
+                );
+            }
+        }
+        None => {
+            attrs.push_str("\n                .add_attribute(\"caller\", caller.clone())");
+            for p in &a.params {
+                let _ = write!(
+                    attrs,
+                    "\n                .add_attribute({}, {})",
+                    q(&p.name),
+                    attr_value(ir, a, &Operand::Param(p.name.clone()))
+                );
+            }
+        }
     }
     let _ = write!(
         b,
         r#"
     let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
     SEQ.save(deps.storage, &seq)?;
-    Ok(Response::new()
+    let response = Response::new()
         .add_attribute("action", {qid})
         .add_event(
             Event::new({qev})
-                .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller){attrs},
-        ))
-}}
+                .add_attribute("seq", seq.to_string()){attrs},
+        );
 "#,
         qid = q(&a.id),
         qev = q(&a.event),
     );
+    match callback {
+        None => b.push_str("    Ok(response)\n}\n"),
+        Some((bd, k)) => {
+            let Source::Callback { receiver, hook, .. } = &bd.source else {
+                unreachable!("callback")
+            };
+            let mut fields = String::new();
+            for (fld, arg) in &hook.args {
+                let v = match arg {
+                    HookArg::Caller => "caller.clone()".to_string(),
+                    HookArg::Zero => "String::new()".to_string(),
+                    HookArg::Data => "Binary::default()".to_string(),
+                    HookArg::Param(p) => value_arg(
+                        &Operand::Param(p.clone()),
+                        a.params.iter().find(|x| &x.name == p).expect("param").ty,
+                        false,
+                    ),
+                };
+                let _ = write!(fields, "\n                {}: {v},", snake(fld));
+            }
+            let r = snake(receiver);
+            let _ = write!(
+                b,
+                r#"    if !callback {{
+        return Ok(response);
+    }}
+    // The receiver is a contract: its hook decides, in `reply`.
+    PENDING.save(
+        deps.storage,
+        &Pending {{
+            action: {qid}.into(),
+            clause: {k},
+            expr: {qexpr}.into(),
+            receiver: {r}.clone(),
+            hook: {qhook}.into(),
+        }},
+    )?;
+    Ok(response.add_submessage(SubMsg::reply_always(
+        WasmMsg::Execute {{
+            contract_addr: {r},
+            msg: to_json_binary(&ReceiverMsg::{variant} {{{fields}
+            }})?,
+            funds: vec![],
+        }},
+        REPLY_CALLBACK,
+    )))
+}}
+"#,
+                qid = q(&a.id),
+                qexpr = q(&a.clause_texts[k]),
+                qhook = q(&hook.name),
+                variant = camel(&hook.name),
+            );
+        }
+    }
     b
 }
 
+/// Writes the statements that store a state's initial value, `$param`s
+/// read from the instantiate message.
+fn initial_code(ir: &Ir, s: &StateIr) -> Result<String, Error> {
+    let Some(init) = &s.initial else {
+        return Ok(String::new());
+    };
+    let err = |m: String| Error::Type(format!("state {}: initial value: {m}", s.id));
+    let genesis = |name: &str| -> Result<(String, Scalar), Error> {
+        ir.genesis
+            .iter()
+            .find(|g| g.name == name)
+            .map(|g| (snake(&g.name), g.ty))
+            .ok_or_else(|| err(format!("${name} is not a genesis parameter")))
+    };
+    // A value of type `t` from JSON.
+    let value = |v: &serde_json::Value, t: Scalar| -> Result<String, Error> {
+        if let Some(name) = v.as_str().and_then(|x| x.strip_prefix('$')) {
+            let (n, gt) = genesis(name)?;
+            if gt != t {
+                return Err(err(format!("${name} is {gt}, wanted {t}")));
+            }
+            return Ok(match t {
+                Scalar::Addr | Scalar::Bytes32 => format!("msg.{n}.clone()"),
+                _ => format!("msg.{n}"),
+            });
+        }
+        match (t, v) {
+            (Scalar::Uint, serde_json::Value::Number(n)) => match n.as_u64() {
+                Some(u) if u128::from(u) <= crate::ir::INT64_MAX => {
+                    Ok(format!("Uint256::from({u}u128)"))
+                }
+                _ => Err(err(format!("{n} is not an int64 count"))),
+            },
+            (Scalar::Bool, serde_json::Value::Bool(b)) => Ok(b.to_string()),
+            (Scalar::Bytes32, serde_json::Value::String(x)) if crate::ir::is_bytes32(x) => {
+                Ok(format!("String::from({x:?})"))
+            }
+            (Scalar::Addr, serde_json::Value::String(x))
+                if x == pflow_tokenmodel::firing::value::ZERO_ADDRESS =>
+            {
+                Ok("String::new()".into())
+            }
+            (t, v) => Err(err(format!("{v} as a {t}"))),
+        }
+    };
+    let key = |k: &str, t: Scalar| -> Result<String, Error> {
+        if let Some(name) = k.strip_prefix('$') {
+            let (n, gt) = genesis(name)?;
+            if gt != t {
+                return Err(err(format!("${name} is {gt}, wanted a {t} key")));
+            }
+            return Ok(match t {
+                Scalar::Uint => format!("msg.{n}"),
+                _ => format!("&msg.{n}"),
+            });
+        }
+        match t {
+            Scalar::Uint => k
+                .parse::<u64>()
+                .map(|u| format!("Uint256::from({u}u128)"))
+                .map_err(|_| err(format!("key {k:?} is not an integer"))),
+            Scalar::Bytes32 if crate::ir::is_bytes32(k) => Ok(format!("{k:?}")),
+            _ => Err(err(format!("key {k:?} as a {t}"))),
+        }
+    };
+    let f = fname(&s.id);
+    let mut out = String::new();
+    match &s.ty {
+        StateTy::Token => {
+            let n = init.as_u64().unwrap_or(0);
+            if n > 0 {
+                let _ = writeln!(
+                    out,
+                    "    store_{f}(deps.storage, Uint256::from({n}u128))?;"
+                );
+            }
+        }
+        StateTy::Scalar(t) => {
+            let _ = writeln!(out, "    store_{f}(deps.storage, {})?;", value(init, *t)?);
+        }
+        StateTy::Map { keys, value: vt } => {
+            fn walk(
+                v: &serde_json::Value,
+                keys: &[Scalar],
+                prefix: &mut Vec<String>,
+                out: &mut Vec<(Vec<String>, serde_json::Value)>,
+                key: &dyn Fn(&str, Scalar) -> Result<String, Error>,
+            ) -> Result<(), Error> {
+                let Some((kt, rest)) = keys.split_first() else {
+                    out.push((prefix.clone(), v.clone()));
+                    return Ok(());
+                };
+                let obj = v
+                    .as_object()
+                    .ok_or_else(|| Error::Type(format!("{v} is not a map")))?;
+                for (k, e) in obj {
+                    prefix.push(key(k, *kt)?);
+                    walk(e, rest, prefix, out, key)?;
+                    prefix.pop();
+                }
+                Ok(())
+            }
+            let mut entries = Vec::new();
+            walk(init, keys, &mut Vec::new(), &mut entries, &key)?;
+            for (ks, v) in entries {
+                let _ = writeln!(
+                    out,
+                    "    store_{f}(deps.storage, {}, {})?;",
+                    ks.join(", "),
+                    value(&v, *vt)?
+                );
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn contract_rs(ir: &Ir) -> Result<String, Error> {
+    let n = needs(ir);
     let mut b = String::new();
+    let mut init = String::new();
+    for g in &ir.genesis {
+        let f = snake(&g.name);
+        match g.ty {
+            Scalar::Addr => {
+                let _ = writeln!(
+                    init,
+                    "    msg.{f} = pflow::valid_addr(deps.api, {}, msg.{f})?;",
+                    q(&g.name)
+                );
+            }
+            Scalar::Uint => {
+                let _ = writeln!(init, "    pflow::check_int({}, msg.{f})?;", q(&g.name));
+            }
+            Scalar::Bytes32 => {
+                let _ = writeln!(init, "    pflow::check_bytes32({}, &msg.{f})?;", q(&g.name));
+            }
+            _ => {}
+        }
+    }
+    for s in &ir.states {
+        init.push_str(&initial_code(ir, s)?);
+    }
+    let mut_msg = if ir.genesis.iter().any(|g| g.ty == Scalar::Addr) {
+        "mut msg"
+    } else if init.contains("msg.") {
+        "msg"
+    } else {
+        "_msg"
+    };
     let _ = write!(
         b,
         r#"
+/// Deploys the net at its initial marking, the genesis parameters
+/// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
     deps: DepsMut,
     _env: Env,
-    info: MessageInfo,
-    msg: InstantiateMsg,
+    _info: MessageInfo,
+    {mut_msg}: InstantiateMsg,
 ) -> Result<Response, ContractError> {{
-    let admin = match msg.admin {{
-        Some(a) => deps.api.addr_validate(&a)?.into_string(),
-        None => info.sender.into_string(),
-    }};
-    ADMIN.save(deps.storage, &admin)?;
     SEQ.save(deps.storage, &0)?;
-"#
-    );
-    for s in &ir.states {
-        if s.initial > 0 {
-            let _ = writeln!(
-                b,
-                "    store_{}(deps.storage, Uint256::from({}u128))?;",
-                snake(&s.id).trim_end_matches('_'),
-                s.initial
-            );
-        }
-    }
-    b.push_str(
-        r#"    Ok(Response::new()
+{init}    Ok(Response::new()
         .add_attribute("action", "instantiate")
-        .add_attribute("admin", admin)
         .add_attribute("pflow_cid", MODEL_CID))
-}
+}}
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn execute(
     deps: DepsMut,
-    _env: Env,
+    env: Env,
     info: MessageInfo,
     msg: ExecuteMsg,
-) -> Result<Response, ContractError> {
-    match msg {
-"#,
+) -> Result<Response, ContractError> {{
+    match msg {{
+"#
     );
     for a in &ir.actions {
-        let names: Vec<String> = a.params.iter().map(|p| snake(&p.name)).collect();
+        let mut names: Vec<String> = a.params.iter().map(|p| snake(&p.name)).collect();
+        names.extend(extra_fields(a).iter().map(|s| s.to_string()));
         let _ = writeln!(
             b,
-            "        ExecuteMsg::{} {{ {} }} => execute_{}(deps, info{}),",
+            "        ExecuteMsg::{} {{ {} }} => execute_{}(deps, env, info{}),",
             camel(&a.id),
             names.join(", "),
-            snake(&a.id).trim_end_matches('_'),
+            fname(&a.id),
             names.iter().map(|n| format!(", {n}")).collect::<String>()
         );
     }
     b.push_str("    }\n}\n");
-    if ir
-        .actions
-        .iter()
-        .any(|a| a.params.iter().any(|p| p.ty == Scalar::Addr))
-    {
+    if n.callbacks {
         b.push_str(
             r#"
-/// `""` is `address(0)`; anything else must be a valid address.
-fn valid_addr(api: &dyn Api, a: String) -> StdResult<String> {
-    if a.is_empty() {
-        Ok(a)
-    } else {
-        Ok(api.addr_validate(&a)?.into_string())
+/// Settles a receiver callback: accepted iff the receiver answered with an
+/// `accepted` attribute naming the hook. Otherwise the transition's
+/// callback clause is false and the whole transaction reverts.
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn reply(deps: DepsMut, _env: Env, msg: Reply) -> Result<Response, ContractError> {
+    let p = PENDING.load(deps.storage)?;
+    PENDING.remove(deps.storage);
+    let accepted = match (msg.id, &msg.result) {
+        (REPLY_CALLBACK, SubMsgResult::Ok(r)) => r.events.iter().any(|e| {
+            let attr = |k: &str| e.attributes.iter().find(|a| a.key == k).map(|a| a.value.as_str());
+            e.ty == "wasm"
+                && attr("_contract_address") == Some(p.receiver.as_str())
+                && attr("accepted") == Some(p.hook.as_str())
+        }),
+        _ => false,
+    };
+    if !accepted {
+        return Err(guard_failed(&p.action, p.clause, &p.expr));
     }
+    Ok(Response::new())
 }
 "#,
+        );
+        let _ = writeln!(
+            b,
+            "\n/// The reply id of a receiver callback.\nconst REPLY_CALLBACK: u64 = {REPLY_CALLBACK};"
         );
     }
     if ir.actions.iter().any(|a| !a.clauses.is_empty()) {
@@ -985,8 +2219,10 @@ fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
 "#,
         );
     }
+    let schema_errors: BTreeSet<String> = BTreeSet::new();
+    let _ = schema_errors;
     for a in &ir.actions {
-        b.push_str(&action_fn(ir, a));
+        b.push_str(&action_fn(ir, &ir_errors(ir), a));
     }
 
     // Queries.
@@ -1000,7 +2236,6 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             name: MODEL_NAME.into(),
             version: MODEL_VERSION.into(),
             cid: MODEL_CID.into(),
-            admin: ADMIN.load(deps.storage)?,
         }),
 "#,
     );
@@ -1011,8 +2246,8 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             .iter()
             .enumerate()
             .map(|(i, k)| match k {
-                Scalar::Addr => format!(", &key{i}"),
-                _ => format!(", key{i}"),
+                Scalar::Uint => format!(", key{i}"),
+                _ => format!(", &key{i}"),
             })
             .collect();
         let _ = writeln!(
@@ -1020,15 +2255,16 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             "        QueryMsg::{} {{ {} }} => to_json_binary(&load_{}(deps.storage{args})?),",
             camel(&s.id),
             names.join(", "),
-            snake(&s.id).trim_end_matches('_'),
+            fname(&s.id),
         );
     }
-    b.push_str("    }\n}\n\n/// Every state's non-default entries.\nfn marking(deps: Deps) -> StdResult<MarkingResponse> {\n    let mut states = Vec::new();\n");
+    b.push_str("    }\n}\n\n/// Every state's non-zero entries.\nfn marking(deps: Deps) -> StdResult<MarkingResponse> {\n    let mut states = Vec::new();\n");
     for s in &ir.states {
         let c = konst(&s.id);
         let keys = s.ty.keys();
         let render_v = match s.ty.value() {
-            Scalar::Addr => "v",
+            Scalar::Addr | Scalar::Bytes32 => "v",
+            Scalar::Struct(_) => "to_json_string(&v)?",
             _ => "v.to_string()",
         };
         if keys.is_empty() {
@@ -1047,8 +2283,8 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
                 .iter()
                 .enumerate()
                 .map(|(i, k)| match k {
-                    Scalar::Addr => format!("k{i}"),
-                    _ => format!("uint_key(&k{i})?.to_string()"),
+                    Scalar::Uint => format!("uint_key(&k{i})?.to_string()"),
+                    _ => format!("k{i}"),
                 })
                 .collect();
             let _ = write!(
@@ -1068,7 +2304,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     let std_names = [
         "entry_point",
         "to_json_binary",
-        "Api",
+        "to_json_string",
         "Binary",
         "Deps",
         "DepsMut",
@@ -1076,50 +2312,77 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         "Event",
         "MessageInfo",
         "Order",
+        "Reply",
         "Response",
         "StdResult",
         "Storage",
+        "SubMsg",
+        "SubMsgResult",
         "Uint256",
+        "WasmMsg",
     ];
-    let msg_names = [
+    let mut msg_names: Vec<String> = [
         "Entry",
         "ExecuteMsg",
         "InstantiateMsg",
         "MarkingResponse",
         "ModelResponse",
         "QueryMsg",
+        "ReceiverMsg",
         "StateEntries",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    msg_names.extend(ir.types.iter().map(|t| camel(&t.name)));
+    let msg_refs: Vec<&str> = msg_names.iter().map(String::as_str).collect();
+    let mut state_names: Vec<String> = vec![
+        "SEQ".into(),
+        "PENDING".into(),
+        "Pending".into(),
+        "uint_key".into(),
     ];
-    let mut state_names: Vec<String> = vec!["ADMIN".into(), "SEQ".into(), "uint_key".into()];
     for s in &ir.states {
-        let f = snake(&s.id);
-        let f = f.trim_end_matches('_');
+        let f = fname(&s.id);
         state_names.push(konst(&s.id));
         state_names.push(format!("load_{f}"));
         state_names.push(format!("store_{f}"));
+        state_names.push(format!("read_{f}"));
     }
     let state_refs: Vec<&str> = state_names.iter().map(|s| s.as_str()).collect();
+    let mut crate_uses = String::new();
+    for m in ["permit", "verifier"] {
+        if uses(&b, m) {
+            let _ = writeln!(crate_uses, "use crate::{m};");
+        }
+    }
     Ok(format!(
-        "{}\n{}\nuse crate::error::ContractError;\n{}{}{}{}",
+        "{}\n{}\nuse crate::error::ContractError;\n{}use crate::pflow;\n{}{}{}{}",
         header(ir),
         imports("cosmwasm_std", &std_names, &b),
-        imports("crate::msg", &msg_names, &b),
+        imports("crate::msg", &msg_refs, &b),
+        crate_uses,
         imports("crate::state", &state_refs, &b),
         imports("crate", &["MODEL_CID", "MODEL_NAME", "MODEL_VERSION"], &b),
         b
     ))
 }
 
-fn parity_rs(ir: &Ir, lib: &str) -> String {
+/// The OpenZeppelin errors the schema declares.
+fn ir_errors(ir: &Ir) -> BTreeSet<String> {
+    ir.errors.iter().cloned().collect()
+}
+
+fn parity_rs(ir: &Ir, lib: &str, n: &Needs) -> String {
     let mut tests = String::new();
     for a in &ir.actions {
         let _ = write!(
             tests,
             r#"
-/// `{id}` fires on both sides, and{clauses} the guard rejects the same inputs on both.
+/// `{id}` fires on both sides, and{clauses} the guard refuses the same firings on both.
 #[test]
 fn fires_{f}() {{
-    parity::check(SCHEMA, PRIVILEGED, Some({qid}), Chain::new).assert_covered();
+    parity::check(SCHEMA, code, Some({qid})).assert_covered();
 }}
 "#,
             id = a.id,
@@ -1128,120 +2391,41 @@ fn fires_{f}() {{
             } else {
                 " every clause of"
             },
-            f = snake(&a.id).trim_end_matches('_'),
+            f = fname(&a.id),
             qid = q(&a.id),
         );
     }
+    let reply = if n.callbacks {
+        ".with_reply(contract::reply)"
+    } else {
+        ""
+    };
     format!(
-        r#"{header}//! Parity: the same transitions fired in pflow (pflow_cosmwasm::reference)
-//! and executed on this contract in cw-multi-test give the same accept or
-//! reject, the same error, the same marking and the transition's event,
-//! after every step of seeded random walks.
+        r#"{header}//! Parity: seeded random walks fired on pflow's firing rule
+//! (`pflow_tokenmodel::Runtime`) and on this contract in cw-multi-test give
+//! the same verdict (the same violation), the same marking and the
+//! transition's event, after every step.
 
-use cosmwasm_std::Addr;
-use cw_multi_test::{{App, ContractWrapper, Executor}};
-use pflow_cosmwasm::parity::{{self, Executed, Rejected}};
-use pflow_cosmwasm::reference::Marking;
-use {lib}::msg::{{ExecuteMsg, InstantiateMsg, MarkingResponse, ModelResponse, QueryMsg}};
-use {lib}::{{contract, MODEL_CID, PRIVILEGED}};
+use cosmwasm_std::Empty;
+use cw_multi_test::{{Contract, ContractWrapper}};
+use pflow_cosmwasm_harness::parity;
+use {lib}::contract;
 
 /// The schema the contract was generated from.
 const SCHEMA: &str = include_str!("../pflow/schema.json");
 
-struct Chain {{
-    app: App,
-    addr: Addr,
-}}
-
-impl Chain {{
-    fn new(admin: &str) -> Self {{
-        let mut app = App::default();
-        let code = app.store_code(Box::new(ContractWrapper::new(
-            contract::execute,
-            contract::instantiate,
-            contract::query,
-        )));
-        let addr = app
-            .instantiate_contract(
-                code,
-                Addr::unchecked(admin),
-                &InstantiateMsg {{ admin: None }},
-                &[],
-                {qlib},
-                None,
-            )
-            .expect("instantiate");
-        Chain {{ app, addr }}
-    }}
-}}
-
-impl parity::Chain for Chain {{
-    fn execute(&mut self, caller: &str, msg: serde_json::Value) -> Result<Executed, Rejected> {{
-        let msg: ExecuteMsg = serde_json::from_value(msg.clone())
-            .unwrap_or_else(|e| panic!("{{msg}} is not an ExecuteMsg: {{e}}"));
-        match self
-            .app
-            .execute_contract(Addr::unchecked(caller), self.addr.clone(), &msg, &[])
-        {{
-            Ok(res) => Ok(Executed {{
-                events: res
-                    .events
-                    .iter()
-                    .map(|e| {{
-                        let attrs = e.attributes.iter().map(|a| (a.key.clone(), a.value.clone()));
-                        (e.ty.clone(), attrs.collect())
-                    }})
-                    .collect(),
-            }}),
-            // The ContractError's [pflow:...] tag, from the error text.
-            Err(err) => Err(match parity::parse_reject(&err.to_string()) {{
-                Some(r) => Rejected::Pflow(r),
-                None => Rejected::Other(err.to_string()),
-            }}),
-        }}
-    }}
-
-    fn marking(&self) -> Marking {{
-        let r: MarkingResponse = self
-            .app
-            .wrap()
-            .query_wasm_smart(&self.addr, &QueryMsg::Marking {{}})
-            .expect("marking query");
-        r.states
-            .into_iter()
-            .map(|s| (s.state, s.entries.into_iter().map(|e| (e.keys, e.value)).collect()))
-            .collect()
-    }}
-
-    fn admin(&self) -> String {{
-        let m: ModelResponse = self
-            .app
-            .wrap()
-            .query_wasm_smart(&self.addr, &QueryMsg::Model {{}})
-            .expect("model query");
-        assert_eq!(m.cid, MODEL_CID);
-        m.admin
-    }}
-}}
-
-/// The walk's users are the addresses cw-multi-test's MockApi makes.
-#[test]
-fn users_are_mock_api_addresses() {{
-    let app = App::default();
-    let want: Vec<String> = ["admin", "alice", "bob"]
-        .iter()
-        .map(|n| app.api().addr_make(n).into_string())
-        .collect();
-    assert_eq!(parity::cosmwasm_addrs(), want);
+fn code() -> Box<dyn Contract<Empty>> {{
+    Box::new(
+        ContractWrapper::new(contract::execute, contract::instantiate, contract::query){reply},
+    )
 }}
 
 /// All transitions, mixed: every one must fire at least once.
 #[test]
 fn random_walk() {{
-    parity::check(SCHEMA, PRIVILEGED, None, Chain::new).assert_covered();
+    parity::check(SCHEMA, code, None).assert_covered();
 }}
 {tests}"#,
         header = header(ir),
-        qlib = q(lib),
     )
 }
