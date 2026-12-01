@@ -956,7 +956,9 @@ fn op_doc(o: &Operand) -> String {
     }
 }
 
-fn effect_doc(e: &Effect) -> String {
+/// One arc's effect as the execute function's comment states it
+/// (`balances[from] -= value`); the realizations manifest quotes it.
+pub fn effect_doc(e: &Effect) -> String {
     fn at(state: &str, keys: &[Operand]) -> String {
         let mut s = state.to_string();
         for k in keys {

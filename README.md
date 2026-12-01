@@ -202,16 +202,20 @@ gives it).
 ## The ontology manifest
 
 `ontology/cosmwasm.json` is this backend's realization manifest in the
-`pflow-contract-manifest` format 1.1 (stackdump/ontology-pflow-xyz
+`pflow-contract-manifest` format 1.2 (stackdump/ontology-pflow-xyz
 `docs/contract-manifest.md`), tied to pflow-rs's standards dump by its
 sha256. For each standard: every place (`cosmwasm.state_item`), transition
 (`cosmwasm.execute_msg`, `cosmwasm.test`), guard and clause
 (`cosmwasm.check`, and the clause's `cosmwasm.error`), ACL rule and event
-(`cosmwasm.event`) the contract realizes, read off the generator's IR; the
-gaps with reasons (arcs, roles, views and interfaces are realized, but
-format 1.1 has no CosmWasm artifact kind for a statement, a constant or a
-query); and every vector's verdict, from the contract on cw-multi-test (and
-the same in cosmwasm-vm). The conformance test regenerates it and fails on
+(`cosmwasm.event`) the contract realizes, read off the generator's IR, and
+(1.2) every arc as its storage update (`cosmwasm.statement`), every role as
+the id literal the contract writes (`cosmwasm.constant`) and every view and
+ERC-165 interface as its `QueryMsg` variant (`cosmwasm.query`); an event a
+transition emits that the standard does not declare is an extra on the
+transition; the gaps with reasons (the constraints, which are checked by the
+vectors and not on chain, and a declared event no transition emits); and
+every vector's verdict, from the contract on cw-multi-test (and the same in
+cosmwasm-vm). The conformance test regenerates it and fails on
 any difference; `make manifest` rewrites it.
 
 ## Examples
@@ -228,9 +232,6 @@ net is the place to fix them, not the code generator.
 ## Not done yet
 
 - The verifier is a stub (`src/verifier.rs`), not a Groth16 check.
-- The manifest has no artifact kind for queries, statements or constants
-  (format 1.1); views, interfaces, arcs and roles are reported as gaps
-  with that reason.
 - The `.wasm` builds are checked, not reproducible byte for byte across
   hosts: `target/contracts/checksums.txt` records this host's hashes only.
 - No JSON Schema export for the messages (`cosmwasm-schema`'s `write_api`).
