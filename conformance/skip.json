@@ -1,0 +1,187 @@
+{
+  "about": "Vectors of testdata/conformance.json that tests/conformance.rs does not check as agreeing, each with its reason. kind net_refused: the generator refuses the vector's net; the test requires it still does, with `error` in nets. kind known_disagreement: the contract runs the vector and disagrees with pflow-cel; the test requires it still does, so a fix fails until the entry is removed.",
+  "nets": {
+    "bitwrap/Combined": {
+      "error": "state vestSchedules: not supported: type \"VestingSchedule\"",
+      "reason": "struct state VestingSchedule: struct states wait for the agreed ERC target list"
+    },
+    "bitwrap/ERC4626": {
+      "error": "action withdraw: function maxWithdraw() is not translated",
+      "reason": "guard function calls (maxWithdraw(), maxRedeem()): contract code, not net state; guard calls wait for the agreed ERC target list"
+    },
+    "bitwrap/ERC5725": {
+      "error": "state schedules: not supported: type \"VestingSchedule\"",
+      "reason": "struct state VestingSchedule (and the guard call vestedAmount()): wait for the agreed ERC target list"
+    },
+    "bitwrap/ZKPoll": {
+      "error": "action castVote: parameter weight used as both uint256 and bool",
+      "reason": "castVote's weight is a uint256 in the arc to tallies and is written into the bool map nullifiers: a contract parameter has one type, so the generator refuses the net (pflow-cel refuses that firing too, as malformed_bindings)"
+    },
+    "pflow-cel/Shop": {
+      "error": "state tags: not supported: type \"string\"",
+      "reason": "string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    }
+  },
+  "vectors": {
+    "erc20-transfer-shadowing": {
+      "kind": "known_disagreement",
+      "net": "go-pflow/ERC20Token",
+      "reason": "FINDING: a binding named after a state. pflow-cel refuses the transaction (binding_shadows_state). The contract's ExecuteMsg (cw_serde, cosmwasm-schema 3.0.11, no deny_unknown_fields) silently drops the unknown field `balances` and fires transfer (balances 60/40 -> 55/45). The verdicts only coincide because this vector's marking_out says nothing moved: the contract rejects nothing; it accepts and its marking differs."
+    },
+    "erc721-go-pflow-mint": {
+      "kind": "known_disagreement",
+      "net": "go-pflow/ERC721Token",
+      "reason": "FINDING: the default value of a value-less arc into an address map. go-pflow's ERC-721 mint arc into owners names no value: pflow-cel takes go-pflow's default `amount` (a uint) and refuses it as malformed_bindings; this backend, like pflow-solidity and pflow-solana, stores `to` (src/ir.rs), so the contract accepts and its marking equals marking_out (owners[7] = to). The `amount` binding is dropped as an unknown field."
+    },
+    "gate-pair-over-capacity": {
+      "kind": "known_disagreement",
+      "net": "pflow-cel/Gate",
+      "reason": "FINDING: capacity. The vector net gives places ready and done capacity 3, beside the schema; pflow-tokenmodel's Schema has no capacity field, so the generator never sees it and the contract fires past it. pflow-cel refuses the firing (capacity_exceeded), the contract accepts it and its marking equals marking_out."
+    },
+    "gate-refill-at-capacity": {
+      "kind": "known_disagreement",
+      "net": "pflow-cel/Gate",
+      "reason": "FINDING: capacity. The vector net gives places ready and done capacity 3, beside the schema; pflow-tokenmodel's Schema has no capacity field, so the generator never sees it and the contract fires past it. pflow-cel refuses the firing (capacity_exceeded), the contract accepts it and its marking equals marking_out."
+    },
+    "vault-redeem-contract-call": {
+      "kind": "net_refused",
+      "net": "bitwrap/ERC4626",
+      "reason": "net refused: guard function calls (maxWithdraw(), maxRedeem()): contract code, not net state; guard calls wait for the agreed ERC target list; its guard calls maxRedeem(), contract code (pflow-cel: guard_untranslatable as well)"
+    },
+    "vest-claim-contract-call": {
+      "kind": "net_refused",
+      "net": "bitwrap/ERC5725",
+      "reason": "net refused: struct state VestingSchedule (and the guard call vestedAmount()): wait for the agreed ERC target list; its guard calls vestedAmount(), contract code (pflow-cel: guard_untranslatable as well)"
+    },
+    "poll-register": {
+      "kind": "net_refused",
+      "net": "bitwrap/ZKPoll",
+      "reason": "net refused: castVote's weight is a uint256 in the arc to tallies and is written into the bool map nullifiers: a contract parameter has one type, so the generator refuses the net (pflow-cel refuses that firing too, as malformed_bindings)"
+    },
+    "poll-vote-closed": {
+      "kind": "net_refused",
+      "net": "bitwrap/ZKPoll",
+      "reason": "net refused: castVote's weight is a uint256 in the arc to tallies and is written into the bool map nullifiers: a contract parameter has one type, so the generator refuses the net (pflow-cel refuses that firing too, as malformed_bindings)"
+    },
+    "poll-vote-no-slot": {
+      "kind": "net_refused",
+      "net": "bitwrap/ZKPoll",
+      "reason": "net refused: castVote's weight is a uint256 in the arc to tallies and is written into the bool map nullifiers: a contract parameter has one type, so the generator refuses the net (pflow-cel refuses that firing too, as malformed_bindings)"
+    },
+    "poll-vote-weight-into-bool": {
+      "kind": "net_refused",
+      "net": "bitwrap/ZKPoll",
+      "reason": "net refused: castVote's weight is a uint256 in the arc to tallies and is written into the bool map nullifiers: a contract parameter has one type, so the generator refuses the net (pflow-cel refuses that firing too, as malformed_bindings); the very typing conflict the generator refuses the net for"
+    },
+    "shop-adjust-floor": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-adjust-negative": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-adjust-unary": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-buy": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-buy-out-of-stock": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-buy-over-budget": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-buy-overflow": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-buy-wrong-cost": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-deposit-overflow": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-float-literal": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only; its guard has a fractional literal, which this backend's guard::parse refuses too (pflow-cel: guard_untranslatable)"
+    },
+    "shop-quote": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-ratio-zero": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-reserved-identifier": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only; its guard names `var`, a CEL reserved word (pflow-cel: guard_untranslatable); a valid Rust identifier here, but the net is refused"
+    },
+    "shop-split": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-split-uneven": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-split-zero-parts": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-tag": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-tag-admin": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-tag-empty": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-tag-taken": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-withdraw-missing-amount": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    },
+    "shop-withdraw-underflow": {
+      "kind": "net_refused",
+      "net": "pflow-cel/Shop",
+      "reason": "net refused: string-keyed map tags, a signed int place (ledger), string literals and len(): this backend stores uint256, address and bool only"
+    }
+  }
+}

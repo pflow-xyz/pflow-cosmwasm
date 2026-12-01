@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use pflow_tokenmodel::{ArcType, Schema};
 
-use crate::guard::{self, BinOp, Expr};
+use crate::guard::{self, Node};
 use crate::types::{parse_state_type, Scalar, StateTy};
 use crate::Error;
 
@@ -88,7 +88,7 @@ pub struct ActionIr {
     /// Event name: the schema's `event_id`, else the id capitalised.
     pub event: String,
     pub guard: String,
-    pub clauses: Vec<Expr>,
+    pub clauses: Vec<Node>,
     pub params: Vec<Param>,
     /// Inputs first, then outputs, each in schema order: the order the
     /// contract applies them.
@@ -201,14 +201,17 @@ impl Typer<'_> {
 
     /// The type of an expression, binding untyped parameters from context
     /// (`want`) where it is known.
-    fn ty(&mut self, e: &Expr, want: Option<Scalar>) -> Result<Scalar, Error> {
+    fn ty(&mut self, e: &Node, want: Option<Scalar>) -> Result<Scalar, Error> {
+        let te = guard::text(e);
         match e {
-            Expr::Num(_) => Ok(Scalar::Uint),
-            Expr::Bool(_) => Ok(Scalar::Bool),
-            Expr::Call(..) if e.is_zero_address() => Ok(Scalar::Addr),
-            Expr::Call(f, _) => Err(self.err(format!("function {f}() is not translated"))),
-            Expr::Ident(n) if n == "caller" => Ok(Scalar::Addr),
-            Expr::Ident(n) => {
+            Node::Number(_) => Ok(Scalar::Uint),
+            Node::Bool(_) => Ok(Scalar::Bool),
+            Node::Call { .. } if guard::is_zero_address(e) => Ok(Scalar::Addr),
+            Node::Call { func, .. } => {
+                Err(self.err(format!("function {func}() is not translated")))
+            }
+            Node::Identifier(n) if n == "caller" => Ok(Scalar::Addr),
+            Node::Identifier(n) => {
                 if let Some(st) = self.states.get(n) {
                     return match &st.ty {
                         StateTy::Map { .. } => {
@@ -224,10 +227,9 @@ impl Typer<'_> {
                 self.bind(n, t)?;
                 Ok(t)
             }
-            Expr::Index(..) => {
-                let (root, keys) = e
-                    .index_chain()
-                    .ok_or_else(|| self.err(format!("cannot index {e}")))?;
+            Node::Index { .. } => {
+                let (root, keys) =
+                    guard::index_chain(e).ok_or_else(|| self.err(format!("cannot index {te}")))?;
                 let st = self
                     .states
                     .get(root)
@@ -239,7 +241,7 @@ impl Typer<'_> {
                 };
                 if keys.len() != kt.len() {
                     return Err(self.err(format!(
-                        "{root} takes {} keys, {e} gives {}",
+                        "{root} takes {} keys, {te} gives {}",
                         kt.len(),
                         keys.len()
                     )));
@@ -247,40 +249,47 @@ impl Typer<'_> {
                 for (k, t) in keys.iter().zip(kt) {
                     let got = self.ty(k, Some(t))?;
                     if got != t {
-                        return Err(self.err(format!("key {k} of {root} is {got}, wants {t}")));
+                        return Err(self.err(format!(
+                            "key {} of {root} is {got}, wants {t}",
+                            guard::text(k)
+                        )));
                     }
                 }
                 Ok(vt)
             }
-            Expr::Not(x) => {
-                let t = self.ty(x, Some(Scalar::Bool))?;
+            Node::Unary { op, operand } if op == "!" => {
+                let t = self.ty(operand, Some(Scalar::Bool))?;
                 if t != Scalar::Bool {
-                    return Err(self.err(format!("!{x}: {x} is {t}")));
+                    let tx = guard::text(operand);
+                    return Err(self.err(format!("!{tx}: {tx} is {t}")));
                 }
                 Ok(Scalar::Bool)
             }
-            Expr::Bin(op, l, r) => match op {
-                BinOp::And | BinOp::Or => {
-                    for x in [l, r] {
+            Node::Binary { op, left, right } => match op.as_str() {
+                "&&" | "||" => {
+                    for x in [left, right] {
                         let t = self.ty(x, Some(Scalar::Bool))?;
                         if t != Scalar::Bool {
-                            return Err(self.err(format!("{x} is {t} in {e}")));
+                            let tx = guard::text(x);
+                            return Err(self.err(format!("{tx} is {t} in {te}")));
                         }
                     }
                     Ok(Scalar::Bool)
                 }
-                BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                    for x in [l, r] {
+                "+" | "-" | "*" => {
+                    for x in [left, right] {
                         let t = self.ty(x, Some(Scalar::Uint))?;
                         if t != Scalar::Uint {
-                            return Err(self.err(format!("{x} is {t} in {e}")));
+                            let tx = guard::text(x);
+                            return Err(self.err(format!("{tx} is {t} in {te}")));
                         }
                     }
                     Ok(Scalar::Uint)
                 }
-                _ => {
+                o if guard::is_comparison(o) => {
                     // Type the side that carries a type first, so a bare
                     // parameter on the other side takes it.
+                    let (l, r) = (left.as_ref(), right.as_ref());
                     let (lt, rt) = if self.is_untyped(l) && !self.is_untyped(r) {
                         let rt = self.ty(r, None)?;
                         (self.ty(l, Some(rt))?, rt)
@@ -289,23 +298,26 @@ impl Typer<'_> {
                         (lt, self.ty(r, Some(lt))?)
                     };
                     if lt != rt {
-                        return Err(self.err(format!("{e} compares {lt} with {rt}")));
+                        return Err(self.err(format!("{te} compares {lt} with {rt}")));
                     }
-                    if !matches!(op, BinOp::Eq | BinOp::Ne) && lt != Scalar::Uint {
-                        return Err(self.err(format!("{e} orders {lt} values")));
+                    if !matches!(o, "==" | "!=") && lt != Scalar::Uint {
+                        return Err(self.err(format!("{te} orders {lt} values")));
                     }
                     Ok(Scalar::Bool)
                 }
+                o => Err(self.err(format!("operator {o} is not translated"))),
             },
+            // guard::parse refuses the rest (unary minus, fractions,
+            // strings, fields) before typing.
+            _ => Err(self.err(format!("{te} is not translated"))),
         }
     }
 
-    fn is_untyped(&self, e: &Expr) -> bool {
+    fn is_untyped(&self, e: &Node) -> bool {
         match e {
-            Expr::Ident(n) => {
+            Node::Identifier(n) => {
                 n != "caller" && !self.states.contains_key(n) && !self.params.contains_key(n)
             }
-            Expr::Num(0) => false,
             _ => false,
         }
     }
@@ -459,8 +471,9 @@ pub fn build(schema: &Schema, privileged: &[String]) -> Result<Ir, Error> {
                 let ty = t.ty(c, Some(Scalar::Bool))?;
                 if ty != Scalar::Bool {
                     return Err(Error::Type(format!(
-                        "action {}: guard clause {c} is {ty}",
-                        a.id
+                        "action {}: guard clause {} is {ty}",
+                        a.id,
+                        guard::text(c)
                     )));
                 }
             }

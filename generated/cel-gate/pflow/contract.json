@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-cel-gate",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_cel_gate",
+  "model": {
+    "cid": "cid:f5f4a17d5c4cc66ba8e69aa49385dc538540cd9e50394b347f3286d8a7565626",
+    "name": "Gate",
+    "version": ""
+  },
+  "privileged": [],
+  "wasm": "pflow_cel_gate.wasm"
+}

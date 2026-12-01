@@ -31,10 +31,11 @@ cosmwasm-vm's test instance, locally. Not on crates.io.
 | `tools` | Installs the pinned `wasm-opt` (binaryen version_133, sha256-checked) and `cosmwasm-check` 3.0.11 into `.tools/`. |
 | `fmt`, `clippy` | The generator and every generated contract are rustfmt-clean and clippy-clean (`-D warnings`). |
 | `check-generated` | `generated/` is exactly what `examples/` generates today. A hand edit or a stale generation fails. |
-| `test`: generator | Guard parsing and translation, type inference, refusals, names, the reject-tag reader. |
+| `test`: generator | Guard translation (on pflow-tokenmodel's shared guard AST), type inference, refusals, names, the reject-tag reader. |
 | `test`: Runtime cross-check | The reference machine the parity tests trust is held to pflow-rs itself: every step it accepts is replayed through `pflow_tokenmodel::Runtime::execute_with_bindings`, and every numeric map state must come out equal (`tests/runtime_crosscheck.rs`). Token places are fired by Runtime directly. |
 | `test`: parity | Each contract's generated `tests/parity.rs`, in cw-multi-test: a mixed random walk plus one walk focused on each transition, 3 seeds x 300 steps each. At every step net and contract both accept, or both refuse with the same `ContractError` (same variant, same guard clause); the markings are equal; an accepted step emits the transition's `wasm-<Event>` with `caller`, `seq` and every argument. Every transition must fire, and every guard clause must reject, at least once. |
-| `mutants` | Four contracts are broken on purpose: a guard off by one, the admin check removed, an input arc dropped, an inhibitor misread. Each one's parity tests must fail. A test that cannot fail checks nothing. |
+| `conformance` | pflow-cel's language-neutral conformance vectors (sha256-pinned), each fired on the contract in cw-multi-test from the vector's `marking_in`: the contract's accept/reject and resulting marking must match the vector, for the vector's reason. See [Conformance](#conformance-with-pflow-cel). |
+| `mutants` | Contracts are broken on purpose: a guard off by one, the admin check removed, an input arc dropped, an inhibitor misread (parity tests must fail), and a guard off by one and an inhibitor misread against the conformance vectors (they must fail). A test that cannot fail checks nothing. |
 | `wasm` | Every contract builds to `wasm32-unknown-unknown` (`--locked`), is lowered for the CosmWasm VM (below) and passes `cosmwasm-check`. |
 | `wasm-parity` | The same parity walks again, against those `.wasm` files executed in cosmwasm-vm 3.0.11: the bytes a chain would run, not the native build. |
 
@@ -47,7 +48,7 @@ cosmwasm-vm's test instance, locally. Not on crates.io.
 | cw-storage-plus, cw-multi-test | 3.0.1 |
 | cosmwasm-check | 3.0.11 |
 | binaryen `wasm-opt` | version_133 |
-| pflow-rs | `f00a6f7` (git rev in `Cargo.toml`) |
+| pflow-rs | `10e3500` (git rev in `Cargo.toml`) |
 
 Everything else is pinned by `Cargo.lock`, and every cargo call in the
 Makefile passes `--locked`.
@@ -161,16 +162,21 @@ Every `ContractError` but `Std` starts its message with a tag,
 a chain's tx log keep only the error's text. The parity tests compare that
 tag with the reference's reject.
 
-The guard translator refuses what a contract would compute differently from
-pflow: `/` and `%` (go-pflow's guard evaluator divides as float64), fractional
-literals, field access, and any function but `address(0)`.
+Guards are parsed by `pflow_tokenmodel::guard`, the lexer, parser and AST
+(go-pflow's, ported) that pflow-solidity and pflow-cel use too; `src/guard.rs`
+only adds what this backend refuses and the canonical clause text. The
+translator refuses what a contract would compute differently from pflow: `/`
+and `%` (go-pflow's guard evaluator divides as float64), fractional literals,
+unary minus, string literals, field access, and any function but
+`address(0)`.
 
 ## Parity with pflow-solidity and pflow-solana
 
 All three backends generate from the same nets in `pflow_tokenmodel::erc`.
 `examples/` holds those schemas byte for byte (the go-pflow and bitwrap-io
 JSON that pflow-rs pins in `erc-goldens.lock`; sha256 below), plus `tickets`,
-this repo's own net with token states. The columns follow pflow-solidity's
+this repo's own net with token states, and `cel-gate`, pflow-cel's Gate
+conformance net (copied from its vectors). The columns follow pflow-solidity's
 `docs/solidity.md`. "Fires" counts steps the net and the contract both
 accepted, and "rejects" counts steps both refused with the same error, over
 all walks of the native parity tests (`wasm-parity` repeats them in
@@ -189,6 +195,7 @@ contract's marking equals.
 | `bitwrap-erc721` | bitwrap ERC721 | yes | 1801 | 3599 | none | (no constraints) |
 | `bitwrap-erc1155` | bitwrap ERC1155 | yes | 3596 | 3604 | none | (no constraints) |
 | `tickets` | this repo (token states) | yes | 1436 | 4864 | none | none (`seats_conserved` holds in every marking) |
+| `cel-gate` | pflow-cel Gate (token states) | yes | 2477 | 2023 | none | (no constraints; its capacities are not in the schema, see below) |
 | ERC4626 | bitwrap | refused | | | | guard calls `maxWithdraw(owner)`, which has no translation |
 | ERC5725 | bitwrap | refused | | | | `VestingSchedule` struct state has no CosmWasm mapping yet |
 | ZKPoll | bitwrap | refused | | | | `weight` is used as both an integer and a bool |
@@ -241,10 +248,63 @@ them, not the code generator.
   parameter, not the caller. `transfer` likewise has no `caller == from`
   guard.
 
+## Conformance with pflow-cel
+
+`conformance/testdata/conformance.json` is pflow-cel's language-neutral
+vector file, byte for byte (pflow-rs `crates/pflow-cel/testdata`, go-pflow
+`cel/testdata`; sha256 `408e9412…`, pinned by the test). A firing vector
+gives a net, a transition, bindings, `marking_in` and a proposed
+`marking_out`, and says whether that firing is valid. `make conformance`
+runs every vector whose net this backend compiles (`conformance/tests/conformance.rs`):
+
+1. The net must compile to the committed contract (`generated/<example>/`,
+   file for file), and a fresh contract must report the net's initial marking.
+2. `marking_in` is written into the contract's storage and read back through
+   `Marking {}`. A vector address `0x…` is `MockApi::addr_make("0x…")`;
+   `address(0)` is `""`. A marking the contract's types cannot hold (a
+   negative count, a key such as `"07"`) is a reject.
+3. The transition is executed as the JSON message a client sends, its fields
+   the bindings; `caller` is the sender, and also the admin (access control
+   is not part of the vectors).
+4. Valid iff the contract accepts and then reports `marking_out`. That must
+   equal the vector's `valid`. An invalid vector must also fail for its
+   reason: `guard_false` as `GuardFailed` of that transition, `underflow` as
+   `Underflow` of that state, `insufficient_tokens`/`inhibited` as
+   `NotEnabled`, a missing or unknown binding or transition as a message the
+   contract cannot read, `marking_mismatch` as accepted with a different
+   marking (so a tampered `marking_out` is one the contract's real output
+   does not equal).
+
+46 of the 74 vectors run, and 42 agree. Everything else is in
+`conformance/skip.json` with its reason, and the test fails if a vector is
+neither run nor listed, or if a listed one changes status:
+
+| skipped | vectors | why |
+|---|---|---|
+| net refused: pflow-cel Shop | 22 | string-keyed map, signed `int` place, string literals, `len()` |
+| net refused: bitwrap ZKPoll | 4 | `weight` is both a uint256 and a bool |
+| net refused: bitwrap ERC5725 | 1 | `VestingSchedule` struct state, guard call `vestedAmount()` |
+| net refused: bitwrap ERC4626 | 1 | guard calls `maxWithdraw()` / `maxRedeem()` |
+| known disagreement (run) | 4 | below |
+
+The four known disagreements are findings, kept running so a fix shows up:
+
+- `gate-pair-over-capacity`, `gate-refill-at-capacity`: the Gate net caps
+  `ready` and `done` at 3, but the cap lives beside the schema, not in it.
+  pflow-tokenmodel's `Schema` has no capacity, so the contract fires past it.
+- `erc721-go-pflow-mint`: go-pflow's ERC-721 `mint` arc into `owners`
+  names no value. pflow-cel takes go-pflow's default `amount` (a uint) and
+  refuses it; this backend, like pflow-solidity and pflow-solana, stores `to`.
+- `erc20-transfer-shadowing`: a binding named `balances` is refused by
+  pflow-cel. The contract's messages (cosmwasm-schema 3.0.11 `cw_serde`, no
+  `deny_unknown_fields`) drop unknown fields, so the contract fires
+  `transfer`. Its verdict only matches because this vector's `marking_out`
+  says nothing moved.
+
 ## The examples' sources
 
 Copied byte for byte from pflow-rs `crates/pflow-tokenmodel/tests/fixtures/erc/`
-at `f00a6f7` (written there from go-pflow `2a9a0e5` and bitwrap-io `eac38b1`,
+at `f00a6f7`, unchanged at `10e3500` (written there from go-pflow `2a9a0e5` and bitwrap-io `eac38b1`,
 both MIT, by `scripts/erc-goldens.sh`):
 
 | file | from | sha256 |
@@ -258,15 +318,18 @@ both MIT, by `scripts/erc-goldens.sh`):
 | `go-pflow-testtoken.json` | `go-pflow/TestToken.schema.json` | `144d165e…` |
 | `go-pflow-counter.json` | `go-pflow/Counter.schema.json` | `baf18a6b…` |
 
+`cel-gate.json` is the `pflow-cel/Gate` net's `schema` from
+`conformance/testdata/conformance.json`, pretty-printed (sha256 `ddcbba9d…`); its
+capacities are not part of a schema and are left out.
+
 ## Not done yet
 
-- The guard parser is this crate's own (`src/guard.rs`), written before
-  `pflow_tokenmodel::guard` landed on pflow-rs main. Moving onto the shared
-  AST, as pflow-solidity and pflow-solana use, is the next step.
-- Not yet held to pflow-cel's language-neutral conformance vectors (pflow-rs
-  PR #17, `crates/pflow-cel/testdata/conformance.json`) once that merges.
 - Struct states (`VestingSchedule`), guard functions (`maxWithdraw`) and
   array (batch) parameters are refused, not translated.
+- Place capacities: the schema has none, so the contracts enforce none
+  (the two Gate capacity vectors).
+- Messages accept unknown fields (`cw_serde` does not deny them), so a stray
+  or state-shadowing binding is ignored rather than refused.
 - The `.wasm` builds are checked, not reproducible byte for byte across
   hosts: `target/contracts/checksums.txt` records this host's hashes only.
 - No JSON Schema export for the messages (`cosmwasm-schema`'s `write_api`).
