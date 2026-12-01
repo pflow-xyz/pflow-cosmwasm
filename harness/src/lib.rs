@@ -7,6 +7,7 @@ pub mod addr;
 pub mod bridge;
 pub mod chain;
 pub mod evidence;
+pub mod oz;
 pub mod parity;
 pub mod vectors;
 pub mod verdict;

@@ -13,7 +13,7 @@ use crate::msg::{
 use crate::pflow;
 use crate::state::{
     load_allowances, load_balances, load_total_supply, read_allowances, read_balances,
-    store_allowances, store_balances, store_total_supply, ALLOWANCES, BALANCES, SEQ, TOTAL_SUPPLY,
+    store_allowances, store_balances, store_total_supply, ALLOWANCES, BALANCES, TOTAL_SUPPLY,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
@@ -21,12 +21,11 @@ use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 /// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
-    deps: DepsMut,
+    _deps: DepsMut,
     _env: Env,
     _info: MessageInfo,
     _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
         .add_attribute("pflow_cid", MODEL_CID))
@@ -57,7 +56,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -112,7 +111,7 @@ pub fn execute_transfer(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transfer".into(),
             detail,
         });
@@ -126,13 +125,10 @@ pub fn execute_transfer(
     let v = pflow::credit("balances", load_balances(deps.storage, &to)?, amount)?;
     store_balances(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transfer")
         .add_event(
             Event::new("Transfer")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("from", from.clone())
                 .add_attribute("to", to.clone())
@@ -173,13 +169,10 @@ pub fn execute_approve(
     )?;
     store_allowances(deps.storage, &owner, &spender, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "approve")
         .add_event(
             Event::new("Approve")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("owner", owner.clone())
                 .add_attribute("spender", spender.clone())
@@ -248,7 +241,7 @@ pub fn execute_transfer_from(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transferFrom".into(),
             detail,
         });
@@ -269,13 +262,10 @@ pub fn execute_transfer_from(
     let v = pflow::credit("balances", load_balances(deps.storage, &to)?, amount)?;
     store_balances(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transferFrom")
         .add_event(
             Event::new("TransferFrom")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("from", from.clone())
                 .add_attribute("to", to.clone())
@@ -306,11 +296,8 @@ pub fn execute_mint(
     let v = pflow::credit("totalSupply", load_total_supply(deps.storage)?, amount)?;
     store_total_supply(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "mint").add_event(
         Event::new("Mint")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("caller", caller.clone())
             .add_attribute("to", to.clone())
             .add_attribute("amount", amount.to_string()),
@@ -355,7 +342,7 @@ pub fn execute_burn(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "burn".into(),
             detail,
         });
@@ -369,11 +356,8 @@ pub fn execute_burn(
     let v = pflow::debit("totalSupply", load_total_supply(deps.storage)?, amount)?;
     store_total_supply(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "burn").add_event(
         Event::new("Burn")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("caller", caller.clone())
             .add_attribute("from", from.clone())
             .add_attribute("amount", amount.to_string()),
@@ -395,7 +379,21 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             to_json_binary(&load_allowances(deps.storage, &key0, &key1)?)
         }
         QueryMsg::TotalSupply {} => to_json_binary(&load_total_supply(deps.storage)?),
+        QueryMsg::BalanceOf { account } => to_json_binary(&oz_balance_of(deps, account)?),
+        QueryMsg::Allowance { owner, spender } => {
+            to_json_binary(&oz_allowance(deps, owner, spender)?)
+        }
     }
+}
+
+/// `balanceOf(address account) returns (uint256)`: OpenZeppelin `ERC20.balanceOf`.
+fn oz_balance_of(deps: Deps, account: String) -> StdResult<Uint256> {
+    load_balances(deps.storage, &account)
+}
+
+/// `allowance(address owner, address spender) returns (uint256)`: OpenZeppelin `ERC20.allowance`.
+fn oz_allowance(deps: Deps, owner: String, spender: String) -> StdResult<Uint256> {
+    load_allowances(deps.storage, &owner, &spender)
 }
 
 /// Every state's non-zero entries.

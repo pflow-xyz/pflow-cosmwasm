@@ -4,9 +4,6 @@
 use cosmwasm_std::{StdResult, Storage};
 use cw_storage_plus::Item;
 
-/// Events emitted so far; each event carries its number as `seq`.
-pub const SEQ: Item<u64> = Item::new("pflow:seq");
-
 /// `owner` (scalar, exported).
 pub const OWNER: Item<String> = Item::new("owner");
 

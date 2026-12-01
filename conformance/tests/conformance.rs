@@ -1,10 +1,10 @@
-//! pflow-cel's conformance vectors (v3), every one, against the committed
+//! pflow-cel's conformance vectors (v4), every one, against the committed
 //! contracts in cw-multi-test (the runner is
 //! `pflow_cosmwasm_harness::vectors`).
 //!
 //! Every vector is either run or its net refused by the generator. A run
-//! vector agrees with the contract, or is one no message can express
-//! (`not_a_call`), or one where the contract computes a binding the vector
+//! vector agrees with the contract, or carries a `not_a_call` class no
+//! CosmWasm message can express (`vectors::NOT_A_CALL`), or one where the contract computes a binding the vector
 //! gives otherwise and that changes pflow's verdict
 //! (`known_disagreement`). `skip.json` lists every vector that does not
 //! simply agree and every refused net, each with its reason; the test
@@ -22,8 +22,8 @@ use cosmwasm_std::Empty;
 use cw_multi_test::{Contract, ContractWrapper};
 use pflow_cosmwasm::ir;
 use pflow_cosmwasm_conformance::{
-    manifest_text, parity_table, root, route, skip, vectors, with_parity_table, Route, MANIFEST,
-    VECTORS, VECTORS_SHA256,
+    denominator_table, manifest_text, parity_table, root, route, skip, vectors,
+    with_denominator_table, with_parity_table, Route, MANIFEST, VECTORS, VECTORS_SHA256,
 };
 use pflow_cosmwasm_harness::chain::{Deploy, MultiTest};
 use pflow_cosmwasm_harness::vectors::{self as runner, Class, Run};
@@ -115,7 +115,7 @@ fn every_vector() {
     let digest = format!("{:x}", Sha256::digest(VECTORS.as_bytes()));
     assert_eq!(
         digest, VECTORS_SHA256,
-        "testdata/conformance.json is not v3"
+        "testdata/conformance.json is not v4"
     );
     let doc = vectors();
     let suite = runner::suite(&doc);
@@ -191,6 +191,21 @@ fn every_vector() {
         .unwrap_or_default()
         .into_iter()
         .collect();
+    // The classes skip.json says this backend cannot express are the
+    // runner's.
+    let classes: std::collections::BTreeSet<String> = skip["not_a_call_classes"]
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    let ours: std::collections::BTreeSet<String> = runner::NOT_A_CALL
+        .iter()
+        .map(|(c, _)| c.to_string())
+        .collect();
+    if classes != ours {
+        failures.push(format!(
+            "skip.json's not_a_call_classes {classes:?}, the runner's {ours:?}"
+        ));
+    }
     for r in &runs {
         let kind = match &r.class {
             Class::KnownDisagreement(_) => Some("known_disagreement"),
@@ -199,6 +214,17 @@ fn every_vector() {
         };
         match (kind, listed.get(&r.name)) {
             (None, None) => {}
+            (Some("not_a_call"), Some(x)) if x["kind"] == "not_a_call" => {
+                let Class::NotACall(c) = &r.class else {
+                    unreachable!()
+                };
+                if x["class"].as_str() != Some(c.as_str()) {
+                    failures.push(format!(
+                        "{}: not a call as {c}, skip.json says {}",
+                        r.name, x["class"]
+                    ));
+                }
+            }
             (Some(k), Some(x)) if x["kind"] == k => {}
             (Some(k), Some(x)) => {
                 failures.push(format!("{}: {k}, skip.json says {}", r.name, x["kind"]))
@@ -243,5 +269,7 @@ fn every_vector() {
     let readme = std::fs::read_to_string(root().join("README.md")).unwrap();
     let new = with_parity_table(&readme, &parity_table(&m))
         .expect("README.md has the parity table markers");
+    let new = with_denominator_table(&new, &denominator_table(&m))
+        .expect("README.md has the denominator table markers");
     hold("README.md", &new);
 }

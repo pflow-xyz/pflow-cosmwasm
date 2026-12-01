@@ -221,7 +221,8 @@
           "name": "receiverAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "to.code.length > 0 && IERC1363Receiver(to).onTransferReceived(caller, caller, value, data) == IERC1363Receiver.onTransferReceived.selector"
+          "call": "to.code.length > 0 && IERC1363Receiver(to).onTransferReceived(caller, caller, value, data) == IERC1363Receiver.onTransferReceived.selector",
+          "receiver": "to"
         }
       ],
       "errors": [
@@ -264,7 +265,8 @@
           "name": "receiverAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "to.code.length > 0 && IERC1363Receiver(to).onTransferReceived(caller, from, value, data) == IERC1363Receiver.onTransferReceived.selector"
+          "call": "to.code.length > 0 && IERC1363Receiver(to).onTransferReceived(caller, from, value, data) == IERC1363Receiver.onTransferReceived.selector",
+          "receiver": "to"
         }
       ],
       "errors": [
@@ -323,7 +325,8 @@
           "name": "spenderAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "spender.code.length > 0 && IERC1363Spender(spender).onApprovalReceived(caller, value, data) == IERC1363Spender.onApprovalReceived.selector"
+          "call": "spender.code.length > 0 && IERC1363Spender(spender).onApprovalReceived(caller, value, data) == IERC1363Spender.onApprovalReceived.selector",
+          "receiver": "spender"
         }
       ],
       "errors": [

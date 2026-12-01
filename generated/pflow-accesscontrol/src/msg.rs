@@ -65,6 +65,12 @@ pub enum QueryMsg {
     /// The value of `roleAdmin` at the given keys.
     #[returns(String)]
     RoleAdmin { key0: String },
+    /// `hasRole(bytes32 role, address account) returns (bool)`: OpenZeppelin `AccessControl.hasRole`.
+    #[returns(bool)]
+    HasRole { role: String, account: String },
+    /// `getRoleAdmin(bytes32 role) returns (bytes32)`: OpenZeppelin `AccessControl.getRoleAdmin`: `DEFAULT_ADMIN_ROLE` (the zero bytes32) when none is set.
+    #[returns(String)]
+    GetRoleAdmin { role: String },
     /// ERC-165 `supportsInterface`: whether `interface_id` (the Solidity
     /// interface id, `0x` and 8 hex digits, any case) is one this contract
     /// realizes: `0x01ffc9a7` (IERC165), `0x7965db0b` (IAccessControl). CosmWasm has no ERC-165; the ids name the Solidity

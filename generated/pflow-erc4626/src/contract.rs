@@ -3,7 +3,7 @@
 
 use cosmwasm_std::{
     entry_point, to_json_binary, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order, Response,
-    StdResult, Storage, Uint256,
+    StdError, StdResult, Storage, Uint256,
 };
 
 use crate::error::ContractError;
@@ -16,7 +16,7 @@ use crate::state::{
     load_total_assets, load_total_supply, read_allowances, read_balances, read_total_assets,
     read_total_supply, store_allowances, store_asset_balances, store_asset_supply, store_balances,
     store_owner, store_total_assets, store_total_supply, ALLOWANCES, ASSET_BALANCES, ASSET_SUPPLY,
-    BALANCES, META_DECIMALS, META_NAME, META_SYMBOL, OWNER, SEQ, TOTAL_ASSETS, TOTAL_SUPPLY,
+    BALANCES, META_DECIMALS, META_NAME, META_SYMBOL, OWNER, TOTAL_ASSETS, TOTAL_SUPPLY,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
@@ -29,7 +29,6 @@ pub fn instantiate(
     _info: MessageInfo,
     mut msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     msg.initial_owner = pflow::valid_addr(deps.api, "initialOwner", msg.initial_owner)?;
     store_owner(deps.storage, msg.initial_owner.clone())?;
     META_NAME.save(deps.storage, &msg.name)?;
@@ -109,7 +108,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -159,7 +158,7 @@ pub fn execute_transfer_ownership(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transferOwnership".into(),
             detail,
         });
@@ -171,13 +170,10 @@ pub fn execute_transfer_ownership(
     // owner = newOwner
     store_owner(deps.storage, new_owner.clone())?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transferOwnership")
         .add_event(
             Event::new("OwnershipTransferred")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("previousOwner", caller.clone())
                 .add_attribute("newOwner", new_owner.clone()),
         );
@@ -204,13 +200,10 @@ pub fn execute_renounce_ownership(
     // owner = zero
     store_owner(deps.storage, String::new())?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "renounceOwnership")
         .add_event(
             Event::new("OwnershipTransferred")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("previousOwner", caller.clone())
                 .add_attribute("newOwner", String::new()),
         );
@@ -273,7 +266,7 @@ pub fn execute_transfer(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transfer".into(),
             detail,
         });
@@ -287,13 +280,10 @@ pub fn execute_transfer(
     let v = pflow::credit("balances", load_balances(deps.storage, &to)?, value)?;
     store_balances(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transfer")
         .add_event(
             Event::new("Transfer")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("from", caller.clone())
                 .add_attribute("to", to.clone())
                 .add_attribute("value", value.to_string()),
@@ -353,7 +343,7 @@ pub fn execute_approve(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "approve".into(),
             detail,
         });
@@ -375,13 +365,10 @@ pub fn execute_approve(
     )?;
     store_allowances(deps.storage, &caller, &spender, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "approve")
         .add_event(
             Event::new("Approval")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("owner", caller.clone())
                 .add_attribute("spender", spender.clone())
                 .add_attribute("value", value.to_string()),
@@ -478,7 +465,7 @@ pub fn execute_transfer_from(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transferFrom".into(),
             detail,
         });
@@ -499,13 +486,10 @@ pub fn execute_transfer_from(
     let v = pflow::credit("balances", load_balances(deps.storage, &to)?, value)?;
     store_balances(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transferFrom")
         .add_event(
             Event::new("Transfer")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("from", from.clone())
                 .add_attribute("to", to.clone())
                 .add_attribute("value", value.to_string()),
@@ -575,7 +559,7 @@ pub fn execute_deposit(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "deposit".into(),
             detail,
         });
@@ -599,13 +583,10 @@ pub fn execute_deposit(
     let v = pflow::credit("totalSupply", load_total_supply(deps.storage)?, shares)?;
     store_total_supply(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "deposit")
         .add_event(
             Event::new("Deposit")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("sender", caller.clone())
                 .add_attribute("owner", receiver.clone())
                 .add_attribute("assets", assets.to_string())
@@ -679,7 +660,7 @@ pub fn execute_mint(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "mint".into(),
             detail,
         });
@@ -703,11 +684,8 @@ pub fn execute_mint(
     let v = pflow::credit("totalSupply", load_total_supply(deps.storage)?, shares)?;
     store_total_supply(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "mint").add_event(
         Event::new("Deposit")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("sender", caller.clone())
             .add_attribute("owner", receiver.clone())
             .add_attribute("assets", assets.to_string())
@@ -837,7 +815,7 @@ pub fn execute_withdraw(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "withdraw".into(),
             detail,
         });
@@ -872,13 +850,10 @@ pub fn execute_withdraw(
     )?;
     store_asset_balances(deps.storage, &receiver, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "withdraw")
         .add_event(
             Event::new("Withdraw")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("sender", caller.clone())
                 .add_attribute("receiver", receiver.clone())
                 .add_attribute("owner", share_owner.clone())
@@ -1000,7 +975,7 @@ pub fn execute_redeem(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "redeem".into(),
             detail,
         });
@@ -1035,11 +1010,8 @@ pub fn execute_redeem(
     )?;
     store_asset_balances(deps.storage, &receiver, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "redeem").add_event(
         Event::new("Withdraw")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("sender", caller.clone())
             .add_attribute("receiver", receiver.clone())
             .add_attribute("owner", share_owner.clone())
@@ -1077,13 +1049,10 @@ pub fn execute_harvest(
     let v = pflow::credit("assetSupply", load_asset_supply(deps.storage)?, assets)?;
     store_asset_supply(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "harvest")
         .add_event(
             Event::new("Harvest")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("assets", assets.to_string()),
         );
@@ -1131,7 +1100,7 @@ pub fn execute_fund_assets(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "fundAssets".into(),
             detail,
         });
@@ -1149,13 +1118,10 @@ pub fn execute_fund_assets(
     let v = pflow::credit("assetSupply", load_asset_supply(deps.storage)?, assets)?;
     store_asset_supply(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "fundAssets")
         .add_event(
             Event::new("FundAssets")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("to", to.clone())
                 .add_attribute("assets", assets.to_string()),
@@ -1186,6 +1152,15 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         QueryMsg::Name {} => to_json_binary(&view_name(deps)?),
         QueryMsg::Symbol {} => to_json_binary(&view_symbol(deps)?),
         QueryMsg::Decimals {} => to_json_binary(&view_decimals(deps)?),
+        QueryMsg::BalanceOf { account } => to_json_binary(&oz_balance_of(deps, account)?),
+        QueryMsg::Allowance { owner, spender } => {
+            to_json_binary(&oz_allowance(deps, owner, spender)?)
+        }
+        QueryMsg::ConvertToShares { assets } => {
+            to_json_binary(&oz_convert_to_shares(deps, assets)?)
+        }
+        QueryMsg::MaxWithdraw { owner } => to_json_binary(&oz_max_withdraw(deps, owner)?),
+        QueryMsg::MaxRedeem { owner } => to_json_binary(&oz_max_redeem(deps, owner)?),
     }
 }
 
@@ -1202,6 +1177,37 @@ fn view_symbol(deps: Deps) -> StdResult<String> {
 /// The view `decimals`: the genesis parameter `decimals`.
 fn view_decimals(deps: Deps) -> StdResult<u8> {
     META_DECIMALS.load(deps.storage)
+}
+
+/// `balanceOf(address account) returns (uint256)`: OpenZeppelin `ERC20.balanceOf`.
+fn oz_balance_of(deps: Deps, account: String) -> StdResult<Uint256> {
+    load_balances(deps.storage, &account)
+}
+
+/// `allowance(address owner, address spender) returns (uint256)`: OpenZeppelin `ERC20.allowance`.
+fn oz_allowance(deps: Deps, owner: String, spender: String) -> StdResult<Uint256> {
+    load_allowances(deps.storage, &owner, &spender)
+}
+
+/// `convertToShares(uint256 assets) returns (uint256)`: OpenZeppelin `ERC4626.convertToShares` (decimals offset 0, rounded down): `assets * (totalSupply + 1) / (totalAssets + 1)`.
+fn oz_convert_to_shares(deps: Deps, assets: Uint256) -> StdResult<Uint256> {
+    let num = assets
+        .checked_mul(load_total_supply(deps.storage)? + Uint256::one())
+        .map_err(|e| StdError::msg(e.to_string()))?;
+    Ok(num / (load_total_assets(deps.storage)? + Uint256::one()))
+}
+
+/// `maxWithdraw(address owner) returns (uint256)`: OpenZeppelin `ERC4626.maxWithdraw`: the owner's shares as assets, rounded down, `balances[owner] * (totalAssets + 1) / (totalSupply + 1)`.
+fn oz_max_withdraw(deps: Deps, owner: String) -> StdResult<Uint256> {
+    let num = load_balances(deps.storage, &owner)?
+        .checked_mul(load_total_assets(deps.storage)? + Uint256::one())
+        .map_err(|e| StdError::msg(e.to_string()))?;
+    Ok(num / (load_total_supply(deps.storage)? + Uint256::one()))
+}
+
+/// `maxRedeem(address owner) returns (uint256)`: OpenZeppelin `ERC4626.maxRedeem`: the owner's shares.
+fn oz_max_redeem(deps: Deps, owner: String) -> StdResult<Uint256> {
+    load_balances(deps.storage, &owner)
 }
 
 /// Every state's non-zero entries.

@@ -5,9 +5,6 @@ use crate::pflow::{self, G};
 use cosmwasm_std::{StdResult, Storage, Uint256};
 use cw_storage_plus::{Item, Map};
 
-/// Events emitted so far; each event carries its number as `seq`.
-pub const SEQ: Item<u64> = Item::new("pflow:seq");
-
 /// Genesis parameter `name` (string), for the views.
 pub const META_NAME: Item<String> = Item::new("pflow:meta:name");
 

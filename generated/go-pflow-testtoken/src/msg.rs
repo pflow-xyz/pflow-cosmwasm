@@ -87,6 +87,12 @@ pub enum QueryMsg {
     /// The value of `totalSupply`.
     #[returns(cosmwasm_std::Uint256)]
     TotalSupply {},
+    /// `balanceOf(address account) returns (uint256)`: OpenZeppelin `ERC20.balanceOf`.
+    #[returns(cosmwasm_std::Uint256)]
+    BalanceOf { account: String },
+    /// `allowance(address owner, address spender) returns (uint256)`: OpenZeppelin `ERC20.allowance`.
+    #[returns(cosmwasm_std::Uint256)]
+    Allowance { owner: String, spender: String },
 }
 
 /// The marking, every value rendered as text: an integer in decimal, an

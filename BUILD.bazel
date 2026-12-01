@@ -11,6 +11,7 @@ exports_files(
     glob([
         "Cargo.toml",
         "Cargo.lock",
+        "MODULE.bazel",
         "README.md",
         "generated/**",
         "examples/*.json",
@@ -42,6 +43,29 @@ integration_test(
     name = "dsl_input",
     crate = ":pflow_cosmwasm",
     data = [":examples"] + glob(["tests/fixtures/**"]),
+)
+
+# One pflow-rs rev: every Cargo.toml's git rev is MODULE.bazel's git_override
+# commit for the pflow_rs module (whose standards.bzl //backends/cosmwasm
+# loads), and bazel/pflow_rs_version.env is that module's version.
+sh_test(
+    name = "pins_test",
+    size = "small",
+    srcs = ["//bazel:pins_test.sh"],
+    args = [
+        "$(rootpath MODULE.bazel)",
+        "$(rootpath //bazel:pflow_rs_version.env)",
+        "$(rootpath Cargo.toml)",
+        "$(rootpath //conformance:Cargo.toml)",
+        "$(rootpath //harness:Cargo.toml)",
+    ],
+    data = [
+        "Cargo.toml",
+        "MODULE.bazel",
+        "//bazel:pflow_rs_version.env",
+        "//conformance:Cargo.toml",
+        "//harness:Cargo.toml",
+    ],
 )
 
 # bazel/rust.bzl's VERSION is Cargo.toml's package version (CARGO_PKG_VERSION,

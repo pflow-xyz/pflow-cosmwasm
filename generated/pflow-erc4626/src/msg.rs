@@ -204,6 +204,21 @@ pub enum QueryMsg {
     /// The declared view `decimals`: the genesis parameter `decimals`.
     #[returns(u8)]
     Decimals {},
+    /// `balanceOf(address account) returns (uint256)`: OpenZeppelin `ERC20.balanceOf`.
+    #[returns(cosmwasm_std::Uint256)]
+    BalanceOf { account: String },
+    /// `allowance(address owner, address spender) returns (uint256)`: OpenZeppelin `ERC20.allowance`.
+    #[returns(cosmwasm_std::Uint256)]
+    Allowance { owner: String, spender: String },
+    /// `convertToShares(uint256 assets) returns (uint256)`: OpenZeppelin `ERC4626.convertToShares` (decimals offset 0, rounded down): `assets * (totalSupply + 1) / (totalAssets + 1)`.
+    #[returns(cosmwasm_std::Uint256)]
+    ConvertToShares { assets: Uint256 },
+    /// `maxWithdraw(address owner) returns (uint256)`: OpenZeppelin `ERC4626.maxWithdraw`: the owner's shares as assets, rounded down, `balances[owner] * (totalAssets + 1) / (totalSupply + 1)`.
+    #[returns(cosmwasm_std::Uint256)]
+    MaxWithdraw { owner: String },
+    /// `maxRedeem(address owner) returns (uint256)`: OpenZeppelin `ERC4626.maxRedeem`: the owner's shares.
+    #[returns(cosmwasm_std::Uint256)]
+    MaxRedeem { owner: String },
 }
 
 /// The marking, every value rendered as text: an integer in decimal, an

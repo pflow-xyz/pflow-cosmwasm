@@ -6,10 +6,17 @@ use thiserror::Error;
 
 /// Why a transition did not fire. Every variant but `Std` is a refusal
 /// pflow's firing rule (`pflow_tokenmodel::firing`) makes too; its message
-/// starts with a `[pflow:<kind> <field>=<value>...]` tag, `<kind>` the
-/// firing's violation name, that survives being turned into text
-/// (cw-multi-test 3 and a chain's tx log both only keep the text). The
-/// access-control variants carry OpenZeppelin's error names.
+/// starts with a `[pflow:<Kind> <field>=<value>...]` tag that survives
+/// being turned into text (cw-multi-test 3 and a chain's tx log both only
+/// keep the text). `<Kind>` is the violation kind in the converged
+/// spelling every pflow backend uses (`PflowGuardFalse` for `guard_false`,
+/// `PflowInsufficientTokens`, `PflowInhibited`, `PflowCapacityExceeded`,
+/// `PflowGuardError`, `PflowUnderflow`, `PflowOverflow`, and
+/// `PflowMalformedBindings` / `PflowUnauthorized` for the two kinds with no
+/// error of their own); the variants of those names are the errors
+/// pflow-solidity reverts with. A clause or access check the standard maps
+/// to an OpenZeppelin error raises a variant of OpenZeppelin's name, after
+/// the tag.
 #[derive(Error, Debug)]
 pub enum ContractError {
     #[error("{0}")]
@@ -18,23 +25,23 @@ pub enum ContractError {
     /// A message field the transition cannot take: an integer outside
     /// int64, a malformed address or bytes32, batch lists of different
     /// lengths.
-    #[error("[pflow:malformed_bindings at={name}] {detail}")]
+    #[error("[pflow:PflowMalformedBindings at={name}] {detail}")]
     MalformedBindings { name: String, detail: String },
 
     /// An input place holds fewer tokens than its arc's weight.
-    #[error("[pflow:insufficient_tokens at={state}] action {action}")]
-    InsufficientTokens { action: String, state: String },
+    #[error("[pflow:PflowInsufficientTokens at={state}] action {action}")]
+    PflowInsufficientTokens { action: String, state: String },
 
     /// An inhibitor place holds at least its arc's weight.
-    #[error("[pflow:inhibited at={state}] action {action}")]
-    Inhibited { action: String, state: String },
+    #[error("[pflow:PflowInhibited at={state}] action {action}")]
+    PflowInhibited { action: String, state: String },
 
     /// A token place would end above its capacity.
-    #[error("[pflow:capacity_exceeded at={state}] action {action}")]
-    CapacityExceeded { action: String, state: String },
+    #[error("[pflow:PflowCapacityExceeded at={state}] action {action}")]
+    PflowCapacityExceeded { action: String, state: String },
 
     /// OpenZeppelin `AccessControl`: the sender lacks the role.
-    #[error("[pflow:unauthorized at={action}] AccessControlUnauthorizedAccount({account}, {needed_role})")]
+    #[error("[pflow:PflowUnauthorized at={action}] AccessControlUnauthorizedAccount({account}, {needed_role})")]
     AccessControlUnauthorizedAccount {
         action: String,
         account: String,
@@ -42,11 +49,11 @@ pub enum ContractError {
     },
 
     /// `AccessControlBadConfirmation()`: raised by `renounceRole: callerConfirmation == caller`.
-    #[error("[pflow:guard_false at={action} clause={clause}] AccessControlBadConfirmation()")]
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] AccessControlBadConfirmation()")]
     AccessControlBadConfirmation { action: String, clause: u32 },
 
     /// `ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)`: raised by `transfer: balances[caller] >= value`, `transferFrom: balances[from] >= value`, `burn: balances[caller] >= value`.
-    #[error("[pflow:guard_false at={action} clause={clause}] ERC20InsufficientBalance({sender}, {balance}, {needed})")]
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] ERC20InsufficientBalance({sender}, {balance}, {needed})")]
     ERC20InsufficientBalance {
         action: String,
         clause: u32,
@@ -59,7 +66,9 @@ pub enum ContractError {
     },
 
     /// `ERC20InvalidReceiver(address receiver)`: raised by `transfer: to != address(0)`, `transferFrom: to != address(0)`, `mint: to != address(0)`.
-    #[error("[pflow:guard_false at={action} clause={clause}] ERC20InvalidReceiver({receiver})")]
+    #[error(
+        "[pflow:PflowGuardFalse at={action} clause={clause}] ERC20InvalidReceiver({receiver})"
+    )]
     ERC20InvalidReceiver {
         action: String,
         clause: u32,
@@ -68,7 +77,7 @@ pub enum ContractError {
     },
 
     /// `ERC20InvalidSender(address sender)`: declared by the schema; nothing raises it here.
-    #[error("[pflow:guard_false at={action} clause={clause}] ERC20InvalidSender({sender})")]
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] ERC20InvalidSender({sender})")]
     ERC20InvalidSender {
         action: String,
         clause: u32,
@@ -77,7 +86,7 @@ pub enum ContractError {
     },
 
     /// `ERC20InvalidSpender(address spender)`: raised by `approve: spender != address(0)`, `permit: spender != address(0)`.
-    #[error("[pflow:guard_false at={action} clause={clause}] ERC20InvalidSpender({spender})")]
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] ERC20InvalidSpender({spender})")]
     ERC20InvalidSpender {
         action: String,
         clause: u32,
@@ -86,7 +95,9 @@ pub enum ContractError {
     },
 
     /// `ERC20InvalidApprover(address approver)`: raised by `transferFrom: from != address(0)`, `permit: owner != address(0)`.
-    #[error("[pflow:guard_false at={action} clause={clause}] ERC20InvalidApprover({approver})")]
+    #[error(
+        "[pflow:PflowGuardFalse at={action} clause={clause}] ERC20InvalidApprover({approver})"
+    )]
     ERC20InvalidApprover {
         action: String,
         clause: u32,
@@ -95,7 +106,7 @@ pub enum ContractError {
     },
 
     /// `ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)`: raised by `transferFrom: allowances[from][caller] >= value`.
-    #[error("[pflow:guard_false at={action} clause={clause}] ERC20InsufficientAllowance({spender}, {allowance}, {needed})")]
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] ERC20InsufficientAllowance({spender}, {allowance}, {needed})")]
     ERC20InsufficientAllowance {
         action: String,
         clause: u32,
@@ -108,7 +119,9 @@ pub enum ContractError {
     },
 
     /// `ERC2612ExpiredSignature(uint256 deadline)`: raised by `permit: now <= deadline`.
-    #[error("[pflow:guard_false at={action} clause={clause}] ERC2612ExpiredSignature({deadline})")]
+    #[error(
+        "[pflow:PflowGuardFalse at={action} clause={clause}] ERC2612ExpiredSignature({deadline})"
+    )]
     ERC2612ExpiredSignature {
         action: String,
         clause: u32,
@@ -117,9 +130,7 @@ pub enum ContractError {
     },
 
     /// `ERC2612InvalidSigner(address signer, address owner)`: raised by `permit: signer == owner`.
-    #[error(
-        "[pflow:guard_false at={action} clause={clause}] ERC2612InvalidSigner({signer}, {owner})"
-    )]
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] ERC2612InvalidSigner({signer}, {owner})")]
     ERC2612InvalidSigner {
         action: String,
         clause: u32,
@@ -131,22 +142,22 @@ pub enum ContractError {
 
     /// Guard clause `clause` (1-based, in `&&` order) is false, and the
     /// standard names no error for it.
-    #[error("[pflow:guard_false at={action} clause={clause}] {expr}")]
-    GuardFailed {
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] {expr}")]
+    PflowGuardFalse {
         action: String,
         clause: u32,
         expr: String,
     },
 
     /// The guard has no value: int64 overflow, division by zero.
-    #[error("[pflow:guard_error at={action}] {detail}")]
-    GuardError { action: String, detail: String },
+    #[error("[pflow:PflowGuardError at={action}] {detail}")]
+    PflowGuardError { action: String, detail: String },
 
     /// An input arc would take a value below zero.
-    #[error("[pflow:underflow at={state}] would go below zero")]
-    Underflow { state: String },
+    #[error("[pflow:PflowUnderflow at={state}] would go below zero")]
+    PflowUnderflow { state: String },
 
     /// An output arc would leave int64.
-    #[error("[pflow:overflow at={state}] would leave int64")]
-    Overflow { state: String },
+    #[error("[pflow:PflowOverflow at={state}] would leave int64")]
+    PflowOverflow { state: String },
 }

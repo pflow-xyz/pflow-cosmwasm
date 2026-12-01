@@ -16,7 +16,7 @@ use crate::state::{
     load_allowances, load_balances, load_nonces, load_role_admin, load_roles, load_total_supply,
     read_allowances, read_balances, read_role_admin, read_roles, store_allowances, store_balances,
     store_nonces, store_roles, store_total_supply, ALLOWANCES, BALANCES, META_DECIMALS, META_NAME,
-    META_SYMBOL, NONCES, ROLES, ROLE_ADMIN, SEQ, TOTAL_SUPPLY,
+    META_SYMBOL, NONCES, ROLES, ROLE_ADMIN, TOTAL_SUPPLY,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
@@ -29,7 +29,6 @@ pub fn instantiate(
     _info: MessageInfo,
     mut msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     msg.default_admin = pflow::valid_addr(deps.api, "defaultAdmin", msg.default_admin)?;
     msg.minter = pflow::valid_addr(deps.api, "minter", msg.minter)?;
     store_roles(
@@ -126,7 +125,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -152,7 +151,7 @@ pub fn execute_grant_role(
     let needed_role: String = match read_role_admin(st, Ok(role.clone())) {
         Ok(r) => r,
         Err(pflow::Gx::Eval(detail)) => {
-            return Err(ContractError::GuardError {
+            return Err(ContractError::PflowGuardError {
                 action: "grantRole".into(),
                 detail,
             })
@@ -191,7 +190,7 @@ pub fn execute_grant_role(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "grantRole".into(),
             detail,
         });
@@ -201,13 +200,10 @@ pub fn execute_grant_role(
     // roles[role][account] = true
     store_roles(deps.storage, &role, &account, true)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "grantRole")
         .add_event(
             Event::new("RoleGranted")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("role", role.clone())
                 .add_attribute("account", account.clone())
                 .add_attribute("sender", caller.clone()),
@@ -234,7 +230,7 @@ pub fn execute_revoke_role(
     let needed_role: String = match read_role_admin(st, Ok(role.clone())) {
         Ok(r) => r,
         Err(pflow::Gx::Eval(detail)) => {
-            return Err(ContractError::GuardError {
+            return Err(ContractError::PflowGuardError {
                 action: "revokeRole".into(),
                 detail,
             })
@@ -269,7 +265,7 @@ pub fn execute_revoke_role(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "revokeRole".into(),
             detail,
         });
@@ -279,13 +275,10 @@ pub fn execute_revoke_role(
     // roles[role][account] = zero
     store_roles(deps.storage, &role, &account, false)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "revokeRole")
         .add_event(
             Event::new("RoleRevoked")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("role", role.clone())
                 .add_attribute("account", account.clone())
                 .add_attribute("sender", caller.clone()),
@@ -347,7 +340,7 @@ pub fn execute_renounce_role(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "renounceRole".into(),
             detail,
         });
@@ -357,13 +350,10 @@ pub fn execute_renounce_role(
     // roles[role][callerConfirmation] = zero
     store_roles(deps.storage, &role, &caller_confirmation, false)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "renounceRole")
         .add_event(
             Event::new("RoleRevoked")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("role", role.clone())
                 .add_attribute("account", caller_confirmation.clone())
                 .add_attribute("sender", caller.clone()),
@@ -427,7 +417,7 @@ pub fn execute_transfer(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transfer".into(),
             detail,
         });
@@ -441,13 +431,10 @@ pub fn execute_transfer(
     let v = pflow::credit("balances", load_balances(deps.storage, &to)?, value)?;
     store_balances(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transfer")
         .add_event(
             Event::new("Transfer")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("from", caller.clone())
                 .add_attribute("to", to.clone())
                 .add_attribute("value", value.to_string()),
@@ -507,7 +494,7 @@ pub fn execute_approve(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "approve".into(),
             detail,
         });
@@ -529,13 +516,10 @@ pub fn execute_approve(
     )?;
     store_allowances(deps.storage, &caller, &spender, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "approve")
         .add_event(
             Event::new("Approval")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("owner", caller.clone())
                 .add_attribute("spender", spender.clone())
                 .add_attribute("value", value.to_string()),
@@ -632,7 +616,7 @@ pub fn execute_transfer_from(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transferFrom".into(),
             detail,
         });
@@ -653,13 +637,10 @@ pub fn execute_transfer_from(
     let v = pflow::credit("balances", load_balances(deps.storage, &to)?, value)?;
     store_balances(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transferFrom")
         .add_event(
             Event::new("Transfer")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("from", from.clone())
                 .add_attribute("to", to.clone())
                 .add_attribute("value", value.to_string()),
@@ -687,7 +668,7 @@ pub fn execute_mint(
     )) {
         Ok(r) => r,
         Err(pflow::Gx::Eval(detail)) => {
-            return Err(ContractError::GuardError {
+            return Err(ContractError::PflowGuardError {
                 action: "mint".into(),
                 detail,
             })
@@ -725,7 +706,7 @@ pub fn execute_mint(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "mint".into(),
             detail,
         });
@@ -739,11 +720,8 @@ pub fn execute_mint(
     let v = pflow::credit("totalSupply", load_total_supply(deps.storage)?, amount)?;
     store_total_supply(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "mint").add_event(
         Event::new("Transfer")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("from", String::new())
             .add_attribute("to", to.clone())
             .add_attribute("value", amount.to_string()),
@@ -792,7 +770,7 @@ pub fn execute_burn(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "burn".into(),
             detail,
         });
@@ -806,11 +784,8 @@ pub fn execute_burn(
     let v = pflow::debit("totalSupply", load_total_supply(deps.storage)?, value)?;
     store_total_supply(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "burn").add_event(
         Event::new("Transfer")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("from", caller.clone())
             .add_attribute("to", String::new())
             .add_attribute("value", value.to_string()),
@@ -932,7 +907,7 @@ pub fn execute_permit(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "permit".into(),
             detail,
         });
@@ -961,11 +936,8 @@ pub fn execute_permit(
     )?;
     store_allowances(deps.storage, &owner, &spender, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "permit").add_event(
         Event::new("Approval")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("owner", owner.clone())
             .add_attribute("spender", spender.clone())
             .add_attribute("value", value.to_string()),
@@ -993,6 +965,12 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         QueryMsg::Name {} => to_json_binary(&view_name(deps)?),
         QueryMsg::Symbol {} => to_json_binary(&view_symbol(deps)?),
         QueryMsg::Decimals {} => to_json_binary(&view_decimals(deps)?),
+        QueryMsg::BalanceOf { account } => to_json_binary(&oz_balance_of(deps, account)?),
+        QueryMsg::Allowance { owner, spender } => {
+            to_json_binary(&oz_allowance(deps, owner, spender)?)
+        }
+        QueryMsg::HasRole { role, account } => to_json_binary(&oz_has_role(deps, role, account)?),
+        QueryMsg::GetRoleAdmin { role } => to_json_binary(&oz_get_role_admin(deps, role)?),
         QueryMsg::SupportsInterface { interface_id } => {
             to_json_binary(&INTERFACES.contains(&interface_id.to_ascii_lowercase().as_str()))
         }
@@ -1012,6 +990,26 @@ fn view_symbol(deps: Deps) -> StdResult<String> {
 /// The view `decimals`: the genesis parameter `decimals`.
 fn view_decimals(deps: Deps) -> StdResult<u8> {
     META_DECIMALS.load(deps.storage)
+}
+
+/// `balanceOf(address account) returns (uint256)`: OpenZeppelin `ERC20.balanceOf`.
+fn oz_balance_of(deps: Deps, account: String) -> StdResult<Uint256> {
+    load_balances(deps.storage, &account)
+}
+
+/// `allowance(address owner, address spender) returns (uint256)`: OpenZeppelin `ERC20.allowance`.
+fn oz_allowance(deps: Deps, owner: String, spender: String) -> StdResult<Uint256> {
+    load_allowances(deps.storage, &owner, &spender)
+}
+
+/// `hasRole(bytes32 role, address account) returns (bool)`: OpenZeppelin `AccessControl.hasRole`.
+fn oz_has_role(deps: Deps, role: String, account: String) -> StdResult<bool> {
+    load_roles(deps.storage, &role, &account)
+}
+
+/// `getRoleAdmin(bytes32 role) returns (bytes32)`: OpenZeppelin `AccessControl.getRoleAdmin`: `DEFAULT_ADMIN_ROLE` (the zero bytes32) when none is set.
+fn oz_get_role_admin(deps: Deps, role: String) -> StdResult<String> {
+    load_role_admin(deps.storage, &role)
 }
 
 /// The ERC-165 interface ids `SupportsInterface` reports.

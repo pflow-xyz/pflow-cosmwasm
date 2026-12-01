@@ -98,6 +98,18 @@ pub enum QueryMsg {
     /// The value of `tokenSupply` at the given keys.
     #[returns(cosmwasm_std::Uint256)]
     TokenSupply { key0: Uint256 },
+    /// `balanceOf(address account, uint256 id) returns (uint256)`: OpenZeppelin `ERC1155.balanceOf`.
+    #[returns(cosmwasm_std::Uint256)]
+    BalanceOf { account: String, id: Uint256 },
+    /// `balanceOfBatch(address[] accounts, uint256[] ids) returns (uint256[])`: OpenZeppelin `ERC1155.balanceOfBatch`: lists of different lengths are `ERC1155InvalidArrayLength(ids.length, accounts.length)`.
+    #[returns(Vec<cosmwasm_std::Uint256>)]
+    BalanceOfBatch {
+        accounts: Vec<String>,
+        ids: Vec<Uint256>,
+    },
+    /// `totalSupply(uint256 id) returns (uint256)`: OpenZeppelin `ERC1155Supply.totalSupply(id)`.
+    #[returns(cosmwasm_std::Uint256)]
+    TotalSupply { id: Uint256 },
 }
 
 /// The marking, every value rendered as text: an integer in decimal, an

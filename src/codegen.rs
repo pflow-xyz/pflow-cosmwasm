@@ -272,7 +272,10 @@ cosmwasm-std = {{ version = "{std}", features = ["std"] }}
 cw-storage-plus = "{storage}"
 {extra}thiserror = "2"
 
-[dev-dependencies]
+# Native only: the tests' chain and harness. Kept off wasm32 so a build that
+# resolves one feature set per target (Bazel's crate_universe) does not give
+# the contract's cosmwasm-std cw-multi-test's `staking`.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 cw-multi-test = "{mt}"
 pflow-cosmwasm-harness = {harness}
 "#,
@@ -330,10 +333,17 @@ use thiserror::Error;
 
 /// Why a transition did not fire. Every variant but `Std` is a refusal
 /// pflow's firing rule (`pflow_tokenmodel::firing`) makes too; its message
-/// starts with a `[pflow:<kind> <field>=<value>...]` tag, `<kind>` the
-/// firing's violation name, that survives being turned into text
-/// (cw-multi-test 3 and a chain's tx log both only keep the text). The
-/// access-control variants carry OpenZeppelin's error names.
+/// starts with a `[pflow:<Kind> <field>=<value>...]` tag that survives
+/// being turned into text (cw-multi-test 3 and a chain's tx log both only
+/// keep the text). `<Kind>` is the violation kind in the converged
+/// spelling every pflow backend uses (`PflowGuardFalse` for `guard_false`,
+/// `PflowInsufficientTokens`, `PflowInhibited`, `PflowCapacityExceeded`,
+/// `PflowGuardError`, `PflowUnderflow`, `PflowOverflow`, and
+/// `PflowMalformedBindings` / `PflowUnauthorized` for the two kinds with no
+/// error of their own); the variants of those names are the errors
+/// pflow-solidity reverts with. A clause or access check the standard maps
+/// to an OpenZeppelin error raises a variant of OpenZeppelin's name, after
+/// the tag.
 #[derive(Error, Debug)]
 pub enum ContractError {{
     #[error("{{0}}")]
@@ -342,41 +352,41 @@ pub enum ContractError {{
     /// A message field the transition cannot take: an integer outside
     /// int64, a malformed address or bytes32, batch lists of different
     /// lengths.
-    #[error("[pflow:malformed_bindings at={{name}}] {{detail}}")]
+    #[error("[pflow:PflowMalformedBindings at={{name}}] {{detail}}")]
     MalformedBindings {{ name: String, detail: String }},
 
     /// An input place holds fewer tokens than its arc's weight.
-    #[error("[pflow:insufficient_tokens at={{state}}] action {{action}}")]
-    InsufficientTokens {{ action: String, state: String }},
+    #[error("[pflow:PflowInsufficientTokens at={{state}}] action {{action}}")]
+    PflowInsufficientTokens {{ action: String, state: String }},
 
     /// An inhibitor place holds at least its arc's weight.
-    #[error("[pflow:inhibited at={{state}}] action {{action}}")]
-    Inhibited {{ action: String, state: String }},
+    #[error("[pflow:PflowInhibited at={{state}}] action {{action}}")]
+    PflowInhibited {{ action: String, state: String }},
 
     /// A token place would end above its capacity.
-    #[error("[pflow:capacity_exceeded at={{state}}] action {{action}}")]
-    CapacityExceeded {{ action: String, state: String }},
+    #[error("[pflow:PflowCapacityExceeded at={{state}}] action {{action}}")]
+    PflowCapacityExceeded {{ action: String, state: String }},
 
 {access}{declared}    /// Guard clause `clause` (1-based, in `&&` order) is false, and the
     /// standard names no error for it.
-    #[error("[pflow:guard_false at={{action}} clause={{clause}}] {{expr}}")]
-    GuardFailed {{
+    #[error("[pflow:PflowGuardFalse at={{action}} clause={{clause}}] {{expr}}")]
+    PflowGuardFalse {{
         action: String,
         clause: u32,
         expr: String,
     }},
 
 {refused}    /// The guard has no value: int64 overflow, division by zero.
-    #[error("[pflow:guard_error at={{action}}] {{detail}}")]
-    GuardError {{ action: String, detail: String }},
+    #[error("[pflow:PflowGuardError at={{action}}] {{detail}}")]
+    PflowGuardError {{ action: String, detail: String }},
 
     /// An input arc would take a value below zero.
-    #[error("[pflow:underflow at={{state}}] would go below zero")]
-    Underflow {{ state: String }},
+    #[error("[pflow:PflowUnderflow at={{state}}] would go below zero")]
+    PflowUnderflow {{ state: String }},
 
     /// An output arc would leave int64.
-    #[error("[pflow:overflow at={{state}}] would leave int64")]
-    Overflow {{ state: String }},
+    #[error("[pflow:PflowOverflow at={{state}}] would leave int64")]
+    PflowOverflow {{ state: String }},
 }}
 "#,
         header = header(ir),
@@ -405,20 +415,20 @@ fn access_errors(ir: &Ir) -> String {
     let mut plain = false;
     if owner {
         if ir.declares("OwnableUnauthorizedAccount") {
-            out.push_str("    /// OpenZeppelin `Ownable`: the sender is not the owner.\n    #[error(\"[pflow:unauthorized at={action}] OwnableUnauthorizedAccount({account})\")]\n    OwnableUnauthorizedAccount { action: String, account: String },\n\n");
+            out.push_str("    /// OpenZeppelin `Ownable`: the sender is not the owner.\n    #[error(\"[pflow:PflowUnauthorized at={action}] OwnableUnauthorizedAccount({account})\")]\n    OwnableUnauthorizedAccount { action: String, account: String },\n\n");
         } else {
             plain = true;
         }
     }
     if role {
         if ir.declares("AccessControlUnauthorizedAccount") {
-            out.push_str("    /// OpenZeppelin `AccessControl`: the sender lacks the role.\n    #[error(\"[pflow:unauthorized at={action}] AccessControlUnauthorizedAccount({account}, {needed_role})\")]\n    AccessControlUnauthorizedAccount {\n        action: String,\n        account: String,\n        needed_role: String,\n    },\n\n");
+            out.push_str("    /// OpenZeppelin `AccessControl`: the sender lacks the role.\n    #[error(\"[pflow:PflowUnauthorized at={action}] AccessControlUnauthorizedAccount({account}, {needed_role})\")]\n    AccessControlUnauthorizedAccount {\n        action: String,\n        account: String,\n        needed_role: String,\n    },\n\n");
         } else {
             plain = true;
         }
     }
     if plain {
-        out.push_str("    /// The sender fails the access modifier, and the schema declares no\n    /// error for it.\n    #[error(\"[pflow:unauthorized at={action}] {account}\")]\n    Unauthorized { action: String, account: String },\n\n");
+        out.push_str("    /// The sender fails the access modifier, and the schema declares no\n    /// error for it.\n    #[error(\"[pflow:PflowUnauthorized at={action}] {account}\")]\n    Unauthorized { action: String, account: String },\n\n");
     }
     out
 }
@@ -466,7 +476,7 @@ fn declared_errors(ir: &Ir) -> String {
             .collect();
         let _ = write!(
             out,
-            "    /// `{sig}`: {doc}.\n    #[error(\"[pflow:guard_false at={{action}} clause={{clause}}] {id}({args})\")]\n    {id} {{\n        action: String,\n        clause: u32,\n{fields}    }},\n\n",
+            "    /// `{sig}`: {doc}.\n    #[error(\"[pflow:PflowGuardFalse at={{action}} clause={{clause}}] {id}({args})\")]\n    {id} {{\n        action: String,\n        clause: u32,\n{fields}    }},\n\n",
             sig = e.id.clone()
                 + "("
                 + &e.params
@@ -490,7 +500,7 @@ const ACCESS_ERRORS: &[&str] = &[
 
 /// The error clause `i` (0-based) of `a` reverts with: its custom error,
 /// the arguments read now (a value that has none renders as `?`), or
-/// `GuardFailed`. The clause in the error is 1-based.
+/// `PflowGuardFalse`. The clause in the error is 1-based.
 fn clause_fail(gx: &Gx, a: &ActionIr, i: usize) -> String {
     match &a.clause_errors[i] {
         Some(ce) => error_ctor(gx, ce, &a.id, i + 1),
@@ -670,7 +680,7 @@ pub fn or(a: G<bool>, b: impl FnOnce() -> G<bool>) -> G<bool> {
 pub fn value<T>(g: G<T>, action: &str) -> Result<T, ContractError> {
     match g {
         Ok(v) => Ok(v),
-        Err(Gx::Eval(detail)) => Err(ContractError::GuardError {
+        Err(Gx::Eval(detail)) => Err(ContractError::PflowGuardError {
             action: action.into(),
             detail,
         }),
@@ -698,7 +708,7 @@ pub fn clause(g: G<bool>) -> Result<Result<bool, String>, ContractError> {
 pub fn view(g: G<i64>, action: &str) -> Result<i64, ContractError> {
     match g {
         Ok(n) => Ok(n),
-        Err(Gx::Eval(detail)) => Err(ContractError::GuardError {
+        Err(Gx::Eval(detail)) => Err(ContractError::PflowGuardError {
             action: action.into(),
             detail,
         }),
@@ -776,7 +786,7 @@ pub fn valid_addr(api: &dyn Api, name: &str, a: String) -> Result<String, Contra
 pub fn credit(state: &str, cur: Uint256, v: Uint256) -> Result<Uint256, ContractError> {
     match cur.checked_add(v) {
         Ok(r) if r <= Uint256::from(INT64_MAX) => Ok(r),
-        _ => Err(ContractError::Overflow {
+        _ => Err(ContractError::PflowOverflow {
             state: state.into(),
         }),
     }
@@ -784,7 +794,7 @@ pub fn credit(state: &str, cur: Uint256, v: Uint256) -> Result<Uint256, Contract
 
 /// An input arc's subtraction: going below zero is `Underflow`.
 pub fn debit(state: &str, cur: Uint256, v: Uint256) -> Result<Uint256, ContractError> {
-    cur.checked_sub(v).map_err(|_| ContractError::Underflow {
+    cur.checked_sub(v).map_err(|_| ContractError::PflowUnderflow {
         state: state.into(),
     })
 }
@@ -1200,6 +1210,24 @@ pub enum ReceiverMsg {{
             let _ = writeln!(query, "    }},");
         }
     }
+    for z in crate::oz::queries(ir).iter().filter(|z| !z.place_query) {
+        let _ = writeln!(
+            query,
+            "    /// `{}`: {}.\n    #[returns({})]",
+            z.signature,
+            z.doc,
+            z.returns.replace("Uint256", "cosmwasm_std::Uint256")
+        );
+        if z.fields.is_empty() {
+            let _ = writeln!(query, "    {} {{}},", z.variant);
+        } else {
+            let _ = writeln!(query, "    {} {{", z.variant);
+            for (n, t) in &z.fields {
+                let _ = writeln!(query, "        {n}: {t},");
+            }
+            let _ = writeln!(query, "    }},");
+        }
+    }
     if !ir.interfaces.is_empty() {
         let list: Vec<String> = ir
             .interfaces
@@ -1372,12 +1400,6 @@ fn guard_reads(ir: &Ir) -> BTreeSet<String> {
 
 fn state_rs(ir: &Ir) -> String {
     let mut b = String::new();
-    b.push_str(
-        r#"
-/// Events emitted so far; each event carries its number as `seq`.
-pub const SEQ: Item<u64> = Item::new("pflow:seq");
-"#,
-    );
     if needs(ir).callbacks {
         b.push_str(
             r#"
@@ -1862,9 +1884,9 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             } = e
             {
                 let (cmp, err) = if *kind == ArcType::Inhibitor {
-                    (">=", "Inhibited")
+                    (">=", "PflowInhibited")
                 } else {
-                    ("<", "InsufficientTokens")
+                    ("<", "PflowInsufficientTokens")
                 };
                 let _ = write!(
                     b,
@@ -1893,7 +1915,7 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
         if produced > consumed {
             let _ = write!(
                 caps,
-                "    if load_{}(deps.storage)? + Uint256::from({}u128) > Uint256::from({}u128) {{\n        return Err(ContractError::CapacityExceeded {{ action: {}.into(), state: {}.into() }});\n    }}\n",
+                "    if load_{}(deps.storage)? + Uint256::from({}u128) > Uint256::from({}u128) {{\n        return Err(ContractError::PflowCapacityExceeded {{ action: {}.into(), state: {}.into() }});\n    }}\n",
                 fname(&s.id),
                 produced - consumed,
                 s.capacity,
@@ -1930,7 +1952,7 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             let _ = write!(b, "\n    // Access: onlyRole({written}).\n{st}");
             let _ = write!(
                 b,
-                "    let needed_role: String = match {rx} {{\n        Ok(r) => r,\n        Err(pflow::Gx::Eval(detail)) => {{\n            return Err(ContractError::GuardError {{ action: {qa}.into(), detail }})\n        }}\n        Err(pflow::Gx::Std(e)) => return Err(e.into()),\n    }};\n    if !load_roles(deps.storage, &needed_role, &caller)? {{\n        return Err(ContractError::AccessControlUnauthorizedAccount {{\n            action: {qa}.into(),\n            account: caller,\n            needed_role,\n        }});\n    }}\n",
+                "    let needed_role: String = match {rx} {{\n        Ok(r) => r,\n        Err(pflow::Gx::Eval(detail)) => {{\n            return Err(ContractError::PflowGuardError {{ action: {qa}.into(), detail }})\n        }}\n        Err(pflow::Gx::Std(e)) => return Err(e.into()),\n    }};\n    if !load_roles(deps.storage, &needed_role, &caller)? {{\n        return Err(ContractError::AccessControlUnauthorizedAccount {{\n            action: {qa}.into(),\n            account: caller,\n            needed_role,\n        }});\n    }}\n",
                 qa = q(&a.id)
             );
         }
@@ -2093,7 +2115,7 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             Some((_, k)) if later => {
                 let _ = write!(
                     b,
-                    "    if let Some((j, detail)) = guard_error {{\n        let e = ContractError::GuardError {{ action: {}.into(), detail }};\n        if callback && j > {} {{\n            deferred.get_or_insert(e.to_string());\n        }} else {{\n            return Err(e);\n        }}\n    }}\n",
+                    "    if let Some((j, detail)) = guard_error {{\n        let e = ContractError::PflowGuardError {{ action: {}.into(), detail }};\n        if callback && j > {} {{\n            deferred.get_or_insert(e.to_string());\n        }} else {{\n            return Err(e);\n        }}\n    }}\n",
                     q(&a.id),
                     k + 1
                 );
@@ -2101,7 +2123,7 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             _ => {
                 let _ = write!(
                     b,
-                    "    if let Some((_, detail)) = guard_error {{\n        return Err(ContractError::GuardError {{ action: {}.into(), detail }});\n    }}\n",
+                    "    if let Some((_, detail)) = guard_error {{\n        return Err(ContractError::PflowGuardError {{ action: {}.into(), detail }});\n    }}\n",
                     q(&a.id)
                 );
             }
@@ -2153,7 +2175,7 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             };
             let _ = write!(
                 b,
-                "\n    // Event attribute `{name}`: {}, before the effect.\n{st}    let ev_{} = match {x} {{\n        Ok(v) => v,\n        Err(pflow::Gx::Eval(detail)) => {{\n            return Err(ContractError::GuardError {{ action: {}.into(), detail }})\n        }}\n        Err(pflow::Gx::Std(e)) => return Err(e.into()),\n    }};\n",
+                "\n    // Event attribute `{name}`: {}, before the effect.\n{st}    let ev_{} = match {x} {{\n        Ok(v) => v,\n        Err(pflow::Gx::Eval(detail)) => {{\n            return Err(ContractError::PflowGuardError {{ action: {}.into(), detail }})\n        }}\n        Err(pflow::Gx::Std(e)) => return Err(e.into()),\n    }};\n",
                 guard::text(e),
                 snake(name),
                 q(&a.id)
@@ -2309,19 +2331,16 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
     let _ = write!(
         b,
         r#"
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", {qid})
         .add_event(
-            Event::new({qev})
-                .add_attribute("seq", seq.to_string()){attrs},
+            Event::new({qev}){attrs},
         ){more};
 "#,
         qid = q(&a.id),
         qev = q(&a.event),
         more = (0..a.emits.len())
-            .map(|j| format!("\n        .add_events(emit_{j}.map(|e| e.add_attribute(\"seq\", seq.to_string())))"))
+            .map(|j| format!("\n        .add_events(emit_{j})"))
             .collect::<String>(),
     );
     match callback {
@@ -2645,6 +2664,11 @@ fn contract_rs(ir: &Ir) -> Result<String, Error> {
     } else {
         "_msg"
     };
+    let deps = if init.contains("deps") {
+        "deps"
+    } else {
+        "_deps"
+    };
     let _ = write!(
         b,
         r#"
@@ -2652,12 +2676,11 @@ fn contract_rs(ir: &Ir) -> Result<String, Error> {
 /// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
-    deps: DepsMut,
+    {deps}: DepsMut,
     _env: Env,
     _info: MessageInfo,
     {mut_msg}: InstantiateMsg,
 ) -> Result<Response, ContractError> {{
-    SEQ.save(deps.storage, &0)?;
 {init}    Ok(Response::new()
         .add_attribute("action", "instantiate")
         .add_attribute("pflow_cid", MODEL_CID){gev})
@@ -2728,7 +2751,7 @@ pub fn reply(deps: DepsMut, _env: Env, msg: Reply) -> Result<Response, ContractE
         b.push_str(
             r#"
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -2786,6 +2809,27 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             names.iter().map(|n| format!(", {n}")).collect::<String>()
         );
         view_fns.push_str(&view_fn(ir, v));
+    }
+    for z in crate::oz::queries(ir).iter().filter(|z| !z.place_query) {
+        let names: Vec<&str> = z.fields.iter().map(|(n, _)| n.as_str()).collect();
+        let f = snake(&z.variant);
+        let _ = writeln!(
+            b,
+            "        QueryMsg::{} {{ {} }} => to_json_binary(&oz_{f}(deps{})?),",
+            z.variant,
+            names.join(", "),
+            names.iter().map(|n| format!(", {n}")).collect::<String>()
+        );
+        let params: String = z
+            .fields
+            .iter()
+            .map(|(n, t)| format!(", {n}: {t}"))
+            .collect();
+        let _ = write!(
+            view_fns,
+            "\n/// `{}`: {}.\nfn oz_{f}(deps: Deps{params}) -> StdResult<{}> {{\n{}}}\n",
+            z.signature, z.doc, z.returns, z.body
+        );
     }
     if !ir.interfaces.is_empty() {
         b.push_str("        QueryMsg::SupportsInterface { interface_id } => {\n            to_json_binary(&INTERFACES.contains(&interface_id.to_ascii_lowercase().as_str()))\n        }\n");
@@ -2881,12 +2925,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     .collect();
     msg_names.extend(ir.types.iter().map(|t| camel(&t.name)));
     let msg_refs: Vec<&str> = msg_names.iter().map(String::as_str).collect();
-    let mut state_names: Vec<String> = vec![
-        "SEQ".into(),
-        "PENDING".into(),
-        "Pending".into(),
-        "uint_key".into(),
-    ];
+    let mut state_names: Vec<String> = vec!["PENDING".into(), "Pending".into(), "uint_key".into()];
     for m in &ir.meta {
         state_names.push(meta_const(&m.name));
     }

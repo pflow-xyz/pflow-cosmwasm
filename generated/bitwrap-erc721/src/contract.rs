@@ -14,7 +14,7 @@ use crate::pflow;
 use crate::state::{
     load_approved, load_balances, load_operators, load_owners, read_approved, read_operators,
     read_owners, store_approved, store_balances, store_operators, store_owners, uint_key, APPROVED,
-    BALANCES, OPERATORS, OWNERS, SEQ,
+    BALANCES, OPERATORS, OWNERS,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
@@ -22,12 +22,11 @@ use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 /// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
-    deps: DepsMut,
+    _deps: DepsMut,
     _env: Env,
     _info: MessageInfo,
     _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
         .add_attribute("pflow_cid", MODEL_CID))
@@ -56,7 +55,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -123,7 +122,7 @@ pub fn execute_transfer_from(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transferFrom".into(),
             detail,
         });
@@ -151,13 +150,10 @@ pub fn execute_transfer_from(
     )?;
     store_balances(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transferFrom")
         .add_event(
             Event::new("Transfer")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("from", from.clone())
                 .add_attribute("to", to.clone())
@@ -213,7 +209,7 @@ pub fn execute_approve(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "approve".into(),
             detail,
         });
@@ -223,13 +219,10 @@ pub fn execute_approve(
     // approved[tokenId] = to
     store_approved(deps.storage, token_id, to.clone())?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "approve")
         .add_event(
             Event::new("Approval")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("to", to.clone())
                 .add_attribute("tokenId", token_id.to_string()),
@@ -256,13 +249,10 @@ pub fn execute_set_approval_for_all(
     // operators[owner][operator] = isApproved
     store_operators(deps.storage, &owner, &operator, is_approved)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "setApprovalForAll")
         .add_event(
             Event::new("ApprovalForAll")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("owner", owner.clone())
                 .add_attribute("operator", operator.clone())
@@ -308,7 +298,7 @@ pub fn execute_mint(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "mint".into(),
             detail,
         });
@@ -325,11 +315,8 @@ pub fn execute_mint(
     )?;
     store_balances(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "mint").add_event(
         Event::new("Mint")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("caller", caller.clone())
             .add_attribute("to", to.clone())
             .add_attribute("tokenId", token_id.to_string()),
@@ -388,7 +375,7 @@ pub fn execute_burn(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "burn".into(),
             detail,
         });
@@ -405,11 +392,8 @@ pub fn execute_burn(
     )?;
     store_balances(deps.storage, &from, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "burn").add_event(
         Event::new("Burn")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("caller", caller.clone())
             .add_attribute("from", from.clone())
             .add_attribute("tokenId", token_id.to_string()),
@@ -432,7 +416,20 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             to_json_binary(&load_operators(deps.storage, &key0, &key1)?)
         }
         QueryMsg::Balances { key0 } => to_json_binary(&load_balances(deps.storage, &key0)?),
+        QueryMsg::BalanceOf { owner } => to_json_binary(&oz_balance_of(deps, owner)?),
+        QueryMsg::OwnerOf { token_id } => to_json_binary(&oz_owner_of(deps, token_id)?),
     }
+}
+
+/// `balanceOf(address owner) returns (uint256)`: OpenZeppelin `ERC721.balanceOf`: the tokens `owner` holds; the zero address (the empty string) is `ERC721InvalidOwner`.
+fn oz_balance_of(deps: Deps, owner: String) -> StdResult<Uint256> {
+    load_balances(deps.storage, &owner)
+}
+
+/// `ownerOf(uint256 tokenId) returns (address)`: OpenZeppelin `ERC721.ownerOf`: a token no one owns is `ERC721NonexistentToken`.
+fn oz_owner_of(deps: Deps, token_id: Uint256) -> StdResult<String> {
+    let o = load_owners(deps.storage, token_id)?;
+    Ok(o)
 }
 
 /// Every state's non-zero entries.

@@ -6,10 +6,17 @@ use thiserror::Error;
 
 /// Why a transition did not fire. Every variant but `Std` is a refusal
 /// pflow's firing rule (`pflow_tokenmodel::firing`) makes too; its message
-/// starts with a `[pflow:<kind> <field>=<value>...]` tag, `<kind>` the
-/// firing's violation name, that survives being turned into text
-/// (cw-multi-test 3 and a chain's tx log both only keep the text). The
-/// access-control variants carry OpenZeppelin's error names.
+/// starts with a `[pflow:<Kind> <field>=<value>...]` tag that survives
+/// being turned into text (cw-multi-test 3 and a chain's tx log both only
+/// keep the text). `<Kind>` is the violation kind in the converged
+/// spelling every pflow backend uses (`PflowGuardFalse` for `guard_false`,
+/// `PflowInsufficientTokens`, `PflowInhibited`, `PflowCapacityExceeded`,
+/// `PflowGuardError`, `PflowUnderflow`, `PflowOverflow`, and
+/// `PflowMalformedBindings` / `PflowUnauthorized` for the two kinds with no
+/// error of their own); the variants of those names are the errors
+/// pflow-solidity reverts with. A clause or access check the standard maps
+/// to an OpenZeppelin error raises a variant of OpenZeppelin's name, after
+/// the tag.
 #[derive(Error, Debug)]
 pub enum ContractError {
     #[error("{0}")]
@@ -18,27 +25,27 @@ pub enum ContractError {
     /// A message field the transition cannot take: an integer outside
     /// int64, a malformed address or bytes32, batch lists of different
     /// lengths.
-    #[error("[pflow:malformed_bindings at={name}] {detail}")]
+    #[error("[pflow:PflowMalformedBindings at={name}] {detail}")]
     MalformedBindings { name: String, detail: String },
 
     /// An input place holds fewer tokens than its arc's weight.
-    #[error("[pflow:insufficient_tokens at={state}] action {action}")]
-    InsufficientTokens { action: String, state: String },
+    #[error("[pflow:PflowInsufficientTokens at={state}] action {action}")]
+    PflowInsufficientTokens { action: String, state: String },
 
     /// An inhibitor place holds at least its arc's weight.
-    #[error("[pflow:inhibited at={state}] action {action}")]
-    Inhibited { action: String, state: String },
+    #[error("[pflow:PflowInhibited at={state}] action {action}")]
+    PflowInhibited { action: String, state: String },
 
     /// A token place would end above its capacity.
-    #[error("[pflow:capacity_exceeded at={state}] action {action}")]
-    CapacityExceeded { action: String, state: String },
+    #[error("[pflow:PflowCapacityExceeded at={state}] action {action}")]
+    PflowCapacityExceeded { action: String, state: String },
 
     /// OpenZeppelin `Ownable`: the sender is not the owner.
-    #[error("[pflow:unauthorized at={action}] OwnableUnauthorizedAccount({account})")]
+    #[error("[pflow:PflowUnauthorized at={action}] OwnableUnauthorizedAccount({account})")]
     OwnableUnauthorizedAccount { action: String, account: String },
 
     /// `OwnableInvalidOwner(address owner)`: raised by `transferOwnership: newOwner != address(0)`.
-    #[error("[pflow:guard_false at={action} clause={clause}] OwnableInvalidOwner({owner})")]
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] OwnableInvalidOwner({owner})")]
     OwnableInvalidOwner {
         action: String,
         clause: u32,
@@ -48,22 +55,22 @@ pub enum ContractError {
 
     /// Guard clause `clause` (1-based, in `&&` order) is false, and the
     /// standard names no error for it.
-    #[error("[pflow:guard_false at={action} clause={clause}] {expr}")]
-    GuardFailed {
+    #[error("[pflow:PflowGuardFalse at={action} clause={clause}] {expr}")]
+    PflowGuardFalse {
         action: String,
         clause: u32,
         expr: String,
     },
 
     /// The guard has no value: int64 overflow, division by zero.
-    #[error("[pflow:guard_error at={action}] {detail}")]
-    GuardError { action: String, detail: String },
+    #[error("[pflow:PflowGuardError at={action}] {detail}")]
+    PflowGuardError { action: String, detail: String },
 
     /// An input arc would take a value below zero.
-    #[error("[pflow:underflow at={state}] would go below zero")]
-    Underflow { state: String },
+    #[error("[pflow:PflowUnderflow at={state}] would go below zero")]
+    PflowUnderflow { state: String },
 
     /// An output arc would leave int64.
-    #[error("[pflow:overflow at={state}] would leave int64")]
-    Overflow { state: String },
+    #[error("[pflow:PflowOverflow at={state}] would leave int64")]
+    PflowOverflow { state: String },
 }

@@ -5,9 +5,6 @@ use crate::pflow::{self, G};
 use cosmwasm_std::{StdResult, Storage, Uint256};
 use cw_storage_plus::Item;
 
-/// Events emitted so far; each event carries its number as `seq`.
-pub const SEQ: Item<u64> = Item::new("pflow:seq");
-
 /// `count` (token place, exported).
 pub const COUNT: Item<Uint256> = Item::new("count");
 

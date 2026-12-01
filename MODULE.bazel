@@ -18,6 +18,17 @@ bazel_dep(name = "bazel_skylib", version = "1.8.2")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_shell", version = "0.6.1")
 
+# pflow-rs's Bazel module, at the rev Cargo.toml pins (bazel/pins_test.sh
+# holds the two equal): the canonical standards (standards/standards.bzl) and
+# the conformance splitter's source. Only Starlark and a source file are used
+# from it, never a target built in its own crate universe.
+bazel_dep(name = "pflow_rs", version = "0.3.0")
+git_override(
+    module_name = "pflow_rs",
+    commit = "13d15fa709127b031197835fc91a9856ccafb120",
+    remote = "https://github.com/pflow-xyz/pflow-rs.git",
+)
+
 # rust-toolchain.toml's 1.99.1, with the wasm32 standard library for the
 # contracts (//bazel/platforms:wasm32). Same rules_rust and Rust as pflow-rs
 # and pflow-solana, so actions share remote-cache keys.
@@ -33,10 +44,12 @@ register_toolchains("@rust_toolchains//:all")
 
 # Third-party crates from Cargo.lock, every workspace member listed (as
 # crate_universe requires). pflow-rs comes in the same way: Cargo.lock's git
-# source at the rev Cargo.toml pins (80a055f), so Bazel and cargo build the
+# source at the rev Cargo.toml pins (13d15fa), so Bazel and cargo build the
 # same pflow-tokenmodel by construction. MODULE.bazel.lock records the
-# resolution; CI runs with --lockfile_mode=error.
-crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+# resolution; CI runs with --lockfile_mode=error. Isolated from the pflow_rs
+# module's own crate_universe call (same hub name `crates`, and no lockfile,
+# which rules_rust requires of a non-root module): docs/bazel.md.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", isolate = True)
 crate.from_cargo(
     name = "crates",
     cargo_lockfile = "//:Cargo.lock",

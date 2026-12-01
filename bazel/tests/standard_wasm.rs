@@ -98,7 +98,12 @@ fn vectors_in_cosmwasm_vm_as_in_cw_multi_test() {
         if let Class::Disagree(d) = &vm.class {
             failures.push(format!("{}: {d}", vm.name));
         }
-        if (vm.class.result(), vm.contract.as_str()) != (mt.class.result(), mt.contract.as_str()) {
+        let other_class =
+            matches!((&vm.class, &mt.class), (Class::NotACall(a), Class::NotACall(b)) if a != b);
+        if other_class
+            || (vm.class.result(), vm.contract.as_str())
+                != (mt.class.result(), mt.contract.as_str())
+        {
             failures.push(format!(
                 "{}: cosmwasm-vm says {} ({}), cw-multi-test says {} ({})",
                 vm.name,

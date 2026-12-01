@@ -7,7 +7,9 @@
 //!   standards (`ontology/cosmwasm.json`, `pflow-contract-manifest` format
 //!   1.2, stackdump/ontology-pflow-xyz `docs/contract-manifest.md`): for
 //!   every net element what the contract realizes it with, read off the
-//!   generator's IR (nothing is matched against the emitted text), and
+//!   generator's IR (nothing is matched against the emitted text; the
+//!   OpenZeppelin-named queries from `pflow_cosmwasm::oz`, the generator's
+//!   own table), and
 //!   every vector's standing against the contract;
 //! - [`parity_table`]: the README's backend parity table, the CosmWasm
 //!   column from that manifest, Solidity and CEL from pflow-rs's own.
@@ -25,11 +27,11 @@ use pflow_cosmwasm_harness::vectors::{Class, Run};
 use pflow_tokenmodel::standards::{self, Standard};
 use serde_json::{json, Value};
 
-/// pflow-rs's `crates/pflow-cel/testdata/conformance.json` (v3), the same
-/// bytes as go-pflow's `cel/testdata`.
+/// pflow-rs's `crates/pflow-cel/testdata/conformance.json` (v4, pflow-rs
+/// 13d15fa), the same bytes as go-pflow's `cel/testdata`.
 pub const VECTORS: &str = include_str!("../testdata/conformance.json");
 /// The digest pflow-rs and go-pflow pin.
-pub const VECTORS_SHA256: &str = "fc1d22bcbb51fc06a595ab0e7a4ae7cfcfad1f91cab136bed9242dbab7d01418";
+pub const VECTORS_SHA256: &str = "aa494f68b828f147e2656c891dc6ba33699388a3fe45d3aeb81ad39cca4273a4";
 /// The vectors not checked as agreeing, each with its reason.
 pub const SKIP: &str = include_str!("../skip.json");
 /// The realizations manifest, relative to the repository root.
@@ -205,7 +207,7 @@ fn realizations(
             let local = format!("{}/{n}", a.id);
             let err = match &a.clause_errors[i] {
                 Some(e) => e.error.clone(),
-                None => "GuardFailed".into(),
+                None => "PflowGuardFalse".into(),
             };
             let mut elements = vec![el(net, "clause", &local)];
             if rules.contains(&n) {
@@ -302,6 +304,21 @@ fn realizations(
             Some(format!("interface_id == \"{iid}\" /* {name} */")),
         ));
     }
+    // OpenZeppelin-named queries beside the place queries (pflow_cosmwasm::oz):
+    // each on every place it reads, its text OZ's function.
+    for z in pflow_cosmwasm::oz::queries(ir) {
+        for p in &z.places {
+            let e = el(net, "place", p);
+            if ids.contains(&e) {
+                rs.push(row(
+                    e,
+                    "cosmwasm.query",
+                    format!("{lib}::msg::QueryMsg::{}", z.variant),
+                    Some(z.signature.clone()),
+                ));
+            }
+        }
+    }
     // Roles: the bytes32 id, as the literal the contract writes (1.2).
     for r in &s.schema.roles {
         let lit = format!("\"{}\"", r.id);
@@ -368,11 +385,14 @@ fn net_entry(s: &Standard, runs: &[Run], suite: &str) -> Value {
             "symbol": format!("{lib}::{symbol}"), "text": null, "note": note})
     };
     let mut extras = vec![
-        extra("cosmwasm.error", "error::ContractError::GuardError", "the guard has no value: int64 overflow or a division by zero (the firing rule's guard_error)"),
-        extra("cosmwasm.error", "error::ContractError::Underflow", "the firing rule's underflow"),
-        extra("cosmwasm.error", "error::ContractError::Overflow", "the firing rule's overflow: a place above int64"),
+        extra("cosmwasm.error", "error::ContractError::PflowGuardError", "the guard has no value: int64 overflow or a division by zero (the firing rule's guard_error)"),
+        extra("cosmwasm.error", "error::ContractError::PflowUnderflow", "the firing rule's underflow"),
+        extra("cosmwasm.error", "error::ContractError::PflowOverflow", "the firing rule's overflow: a place above int64"),
+        extra("cosmwasm.error", "error::ContractError::PflowGuardFalse", "a guard clause (1-based, as written) is false and the standard maps no error to it; OpenZeppelin's own error where it names one"),
+        extra("cosmwasm.error", "error::ContractError::PflowInsufficientTokens", "the firing rule's insufficient_tokens: a token place lacks what an input or read arc takes"),
+        extra("cosmwasm.error", "error::ContractError::PflowInhibited", "the firing rule's inhibited: an inhibitor arc's place holds its weight"),
+        extra("cosmwasm.error", "error::ContractError::PflowCapacityExceeded", "the firing rule's capacity_exceeded: a token place above its capacity"),
         extra("cosmwasm.error", "error::ContractError::MalformedBindings", "a message field the transition cannot take: an integer outside int64, a malformed address or bytes32, batch lists of different lengths"),
-        extra("cosmwasm.state_item", "state::SEQ", "the count of fired transitions, each event's seq attribute"),
     ];
     if ir.actions.iter().any(|a| a.callback().is_some()) {
         extras.push(extra("cosmwasm.error", "error::ContractError::Refused", "settled in reply: the receiver refused (the callback clause's error), or it accepted and an arc had failed"));
@@ -403,8 +423,12 @@ fn net_entry(s: &Standard, runs: &[Run], suite: &str) -> Value {
                 .schema
                 .action_by_id(&r.transition)
                 .map(|_| el(&s.id, "transition", &r.transition));
-            json!({"id": r.name, "suite": suite, "transition": t, "expect": r.expect,
-                "contract": r.contract, "result": r.class.result()})
+            let mut row = json!({"id": r.name, "suite": suite, "transition": t, "expect": r.expect,
+                "contract": r.contract, "result": r.class.result()});
+            if let Class::NotACall(c) = &r.class {
+                row["not_a_call"] = json!(c);
+            }
+            row
         })
         .collect();
     vs.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
@@ -524,6 +548,67 @@ pub fn parity_table(cosmwasm: &Value) -> String {
         ));
     }
     t
+}
+
+/// The markers the README keeps the denominator table between.
+pub const DENOMINATOR_BEGIN: &str =
+    "<!-- denominator table: generated by `make manifest`, do not edit -->";
+pub const DENOMINATOR_END: &str = "<!-- end denominator table -->";
+
+/// The shared denominator (pflow-rs README, R3) for this backend: per
+/// standard, its conformance vectors, how many ran, agreed and disagreed
+/// (known disagreements), and how many are no call here, by `not_a_call`
+/// class; from the manifest.
+pub fn denominator_table(cosmwasm: &Value) -> String {
+    let mut t = String::from(
+        "| # | standard | vectors | run | agree | disagree | not a call (by class) |\n|---|---|---:|---:|---:|---:|---|\n",
+    );
+    let mut sums = [0usize; 5];
+    for (i, st) in standards::all().iter().enumerate() {
+        let vs: Vec<Value> = cosmwasm["nets"]
+            .as_array()
+            .and_then(|ns| ns.iter().find(|n| n["net"] == st.id.as_str()))
+            .and_then(|n| n["vectors"].as_array().cloned())
+            .unwrap_or_default();
+        let count = |r: &str| vs.iter().filter(|v| v["result"] == r).count();
+        let mut classes: std::collections::BTreeMap<String, usize> = Default::default();
+        for v in vs.iter().filter(|v| v["result"] == "not_a_contract_call") {
+            *classes
+                .entry(v["not_a_call"].as_str().unwrap_or("?").to_string())
+                .or_default() += 1;
+        }
+        let na: usize = classes.values().sum();
+        let (a, d) = (count("agree"), count("known_disagreement"));
+        let cell = if na == 0 {
+            "0".to_string()
+        } else {
+            let by: Vec<String> = classes.iter().map(|(c, n)| format!("`{c}` {n}")).collect();
+            format!("{na} ({})", by.join(", "))
+        };
+        for (s, x) in sums.iter_mut().zip([vs.len(), a + d, a, d, na]) {
+            *s += x;
+        }
+        t.push_str(&format!(
+            "| {} | `{}` | {} | {} | {a} | {d} | {cell} |\n",
+            i + 1,
+            st.id,
+            vs.len(),
+            a + d
+        ));
+    }
+    t.push_str(&format!(
+        "| | **all** | **{}** | **{}** | **{}** | **{}** | **{}** |\n",
+        sums[0], sums[1], sums[2], sums[3], sums[4]
+    ));
+    t
+}
+
+/// `doc` with the denominator table between its markers replaced; `None`
+/// when the markers are missing.
+pub fn with_denominator_table(doc: &str, table: &str) -> Option<String> {
+    let b = doc.find(DENOMINATOR_BEGIN)? + DENOMINATOR_BEGIN.len();
+    let e = doc[b..].find(DENOMINATOR_END)? + b;
+    Some(format!("{}\n\n{}\n{}", &doc[..b], table, &doc[e..]))
 }
 
 /// `doc` with the table between pflow-rs's markers replaced.

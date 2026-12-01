@@ -3,7 +3,7 @@
 
 use cosmwasm_std::{
     entry_point, to_json_binary, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order, Response,
-    StdResult, Storage, Uint256,
+    StdError, StdResult, Storage, Uint256,
 };
 
 use crate::error::ContractError;
@@ -13,7 +13,7 @@ use crate::msg::{
 use crate::pflow;
 use crate::state::{
     load_balances, load_operators, read_balances, read_operators, store_balances, store_operators,
-    uint_key, BALANCES, OPERATORS, SEQ,
+    uint_key, BALANCES, OPERATORS,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
@@ -21,12 +21,11 @@ use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 /// substituted.
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
-    deps: DepsMut,
+    _deps: DepsMut,
     _env: Env,
     _info: MessageInfo,
     _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
         .add_attribute("pflow_cid", MODEL_CID))
@@ -69,7 +68,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -133,7 +132,7 @@ pub fn execute_safe_transfer_from(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "safeTransferFrom".into(),
             detail,
         });
@@ -147,13 +146,10 @@ pub fn execute_safe_transfer_from(
     let v = pflow::credit("balances", load_balances(deps.storage, id, &to)?, amount)?;
     store_balances(deps.storage, id, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "safeTransferFrom")
         .add_event(
             Event::new("TransferSingle")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("from", from.clone())
                 .add_attribute("to", to.clone())
@@ -208,7 +204,7 @@ pub fn execute_safe_batch_transfer_from(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "safeBatchTransferFrom".into(),
             detail,
         });
@@ -222,13 +218,10 @@ pub fn execute_safe_batch_transfer_from(
     let v = pflow::credit("balances", load_balances(deps.storage, id, &to)?, amount)?;
     store_balances(deps.storage, id, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "safeBatchTransferFrom")
         .add_event(
             Event::new("TransferBatch")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("from", from.clone())
                 .add_attribute("to", to.clone())
@@ -257,13 +250,10 @@ pub fn execute_set_approval_for_all(
     // operators[owner][operator] = isApproved
     store_operators(deps.storage, &owner, &operator, is_approved)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "setApprovalForAll")
         .add_event(
             Event::new("ApprovalForAll")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("owner", owner.clone())
                 .add_attribute("operator", operator.clone())
@@ -293,11 +283,8 @@ pub fn execute_mint(
     let v = pflow::credit("balances", load_balances(deps.storage, id, &to)?, amount)?;
     store_balances(deps.storage, id, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "mint").add_event(
         Event::new("Mint")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("caller", caller.clone())
             .add_attribute("to", to.clone())
             .add_attribute("id", id.to_string())
@@ -327,13 +314,10 @@ pub fn execute_mint_batch(
     let v = pflow::credit("balances", load_balances(deps.storage, id, &to)?, amount)?;
     store_balances(deps.storage, id, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "mintBatch")
         .add_event(
             Event::new("MintBatch")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("to", to.clone())
                 .add_attribute("id", id.to_string())
@@ -393,7 +377,7 @@ pub fn execute_burn(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "burn".into(),
             detail,
         });
@@ -404,11 +388,8 @@ pub fn execute_burn(
     let v = pflow::debit("balances", load_balances(deps.storage, id, &from)?, amount)?;
     store_balances(deps.storage, id, &from, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "burn").add_event(
         Event::new("Burn")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("caller", caller.clone())
             .add_attribute("from", from.clone())
             .add_attribute("id", id.to_string())
@@ -456,7 +437,7 @@ pub fn execute_burn_batch(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "burnBatch".into(),
             detail,
         });
@@ -467,13 +448,10 @@ pub fn execute_burn_batch(
     let v = pflow::debit("balances", load_balances(deps.storage, id, &from)?, amount)?;
     store_balances(deps.storage, id, &from, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "burnBatch")
         .add_event(
             Event::new("BurnBatch")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("caller", caller.clone())
                 .add_attribute("from", from.clone())
                 .add_attribute("id", id.to_string())
@@ -497,7 +475,34 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         QueryMsg::Operators { key0, key1 } => {
             to_json_binary(&load_operators(deps.storage, &key0, &key1)?)
         }
+        QueryMsg::BalanceOf { account, id } => to_json_binary(&oz_balance_of(deps, account, id)?),
+        QueryMsg::BalanceOfBatch { accounts, ids } => {
+            to_json_binary(&oz_balance_of_batch(deps, accounts, ids)?)
+        }
     }
+}
+
+/// `balanceOf(address account, uint256 id) returns (uint256)`: OpenZeppelin `ERC1155.balanceOf`.
+fn oz_balance_of(deps: Deps, account: String, id: Uint256) -> StdResult<Uint256> {
+    load_balances(deps.storage, id, &account)
+}
+
+/// `balanceOfBatch(address[] accounts, uint256[] ids) returns (uint256[])`: OpenZeppelin `ERC1155.balanceOfBatch`: lists of different lengths are `ERC1155InvalidArrayLength(ids.length, accounts.length)`.
+fn oz_balance_of_batch(
+    deps: Deps,
+    accounts: Vec<String>,
+    ids: Vec<Uint256>,
+) -> StdResult<Vec<Uint256>> {
+    if accounts.len() != ids.len() {
+        return Err(StdError::msg(
+            "balanceOfBatch: accounts and ids differ in length",
+        ));
+    }
+    accounts
+        .iter()
+        .zip(ids)
+        .map(|(a, id)| load_balances(deps.storage, id, a))
+        .collect()
 }
 
 /// Every state's non-zero entries.

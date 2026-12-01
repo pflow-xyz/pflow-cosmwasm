@@ -147,7 +147,8 @@
           "name": "receiverAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, from, tokenId, data) == IERC721Receiver.onERC721Received.selector"
+          "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, from, tokenId, data) == IERC721Receiver.onERC721Received.selector",
+          "receiver": "to"
         }
       ],
       "errors": [
@@ -251,7 +252,8 @@
           "name": "receiverAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, address(0), tokenId, \"\") == IERC721Receiver.onERC721Received.selector"
+          "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, address(0), tokenId, \"\") == IERC721Receiver.onERC721Received.selector",
+          "receiver": "to"
         }
       ],
       "errors": [

@@ -11,7 +11,7 @@ use crate::msg::{
     Entry, ExecuteMsg, InstantiateMsg, MarkingResponse, ModelResponse, QueryMsg, StateEntries,
 };
 use crate::pflow;
-use crate::state::{load_count, read_count, store_count, COUNT, SEQ};
+use crate::state::{load_count, read_count, store_count, COUNT};
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
 /// Deploys the net at its initial marking, the genesis parameters
@@ -23,7 +23,6 @@ pub fn instantiate(
     _info: MessageInfo,
     _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     store_count(deps.storage, Uint256::from(100u128))?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
@@ -44,7 +43,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -64,15 +63,9 @@ pub fn execute_increment(
     let v = pflow::credit("count", load_count(deps.storage)?, Uint256::from(1u128))?;
     store_count(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "increment")
-        .add_event(
-            Event::new("Increment")
-                .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller.clone()),
-        );
+        .add_event(Event::new("Increment").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -86,7 +79,7 @@ pub fn execute_decrement(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_count(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "decrement".into(),
             state: "count".into(),
         });
@@ -112,7 +105,7 @@ pub fn execute_decrement(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "decrement".into(),
             detail,
         });
@@ -123,15 +116,9 @@ pub fn execute_decrement(
     let v = pflow::debit("count", load_count(deps.storage)?, Uint256::from(1u128))?;
     store_count(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "decrement")
-        .add_event(
-            Event::new("Decrement")
-                .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller.clone()),
-        );
+        .add_event(Event::new("Decrement").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 

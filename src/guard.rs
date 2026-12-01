@@ -9,7 +9,7 @@
 //! - [`parse`]: the shared parse, then the refusals below, as [`Error::Guard`];
 //! - [`split_and`]: the top-level `&&` clauses, each its own contract check;
 //! - [`text`]: the canonical text of a clause, which
-//!   `ContractError::GuardFailed` carries as `expr`;
+//!   `ContractError::PflowGuardFalse` carries as `expr`;
 //! - small readers ([`is_zero_address`], [`index_chain`], [`int`]) the
 //!   translators share.
 //!
@@ -95,7 +95,7 @@ pub fn is_comparison(op: &str) -> bool {
     matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=")
 }
 
-/// The canonical text of an expression: what `ContractError::GuardFailed`
+/// The canonical text of an expression: what `ContractError::PflowGuardFalse`
 /// carries as `expr`. Parenthesised only where the guard grammar needs it
 /// (the shared [`Node`]'s own `Display` is go-pflow's fully parenthesised
 /// `String()`, kept for diagnostics).

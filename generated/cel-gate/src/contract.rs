@@ -13,7 +13,7 @@ use crate::msg::{
 use crate::pflow;
 use crate::state::{
     load_done, load_lock, load_permit, load_ready, store_done, store_permit, store_ready, DONE,
-    LOCK, PERMIT, READY, SEQ,
+    LOCK, PERMIT, READY,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
@@ -26,7 +26,6 @@ pub fn instantiate(
     _info: MessageInfo,
     _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     store_ready(deps.storage, Uint256::from(2u128))?;
     store_permit(deps.storage, Uint256::from(2u128))?;
     Ok(Response::new()
@@ -59,19 +58,19 @@ pub fn execute_step(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_ready(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "step".into(),
             state: "ready".into(),
         });
     }
     if load_lock(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::Inhibited {
+        return Err(ContractError::PflowInhibited {
             action: "step".into(),
             state: "lock".into(),
         });
     }
     if load_permit(deps.storage)? < Uint256::from(2u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "step".into(),
             state: "permit".into(),
         });
@@ -79,7 +78,7 @@ pub fn execute_step(
 
     // No token place ends above its capacity.
     if load_done(deps.storage)? + Uint256::from(1u128) > Uint256::from(3u128) {
-        return Err(ContractError::CapacityExceeded {
+        return Err(ContractError::PflowCapacityExceeded {
             action: "step".into(),
             state: "done".into(),
         });
@@ -97,13 +96,9 @@ pub fn execute_step(
     let v = pflow::credit("done", load_done(deps.storage)?, Uint256::from(1u128))?;
     store_done(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
-    let response = Response::new().add_attribute("action", "step").add_event(
-        Event::new("Step")
-            .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller.clone()),
-    );
+    let response = Response::new()
+        .add_attribute("action", "step")
+        .add_event(Event::new("Step").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -117,7 +112,7 @@ pub fn execute_pair(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_ready(deps.storage)? < Uint256::from(2u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "pair".into(),
             state: "ready".into(),
         });
@@ -125,7 +120,7 @@ pub fn execute_pair(
 
     // No token place ends above its capacity.
     if load_done(deps.storage)? + Uint256::from(2u128) > Uint256::from(3u128) {
-        return Err(ContractError::CapacityExceeded {
+        return Err(ContractError::PflowCapacityExceeded {
             action: "pair".into(),
             state: "done".into(),
         });
@@ -139,13 +134,9 @@ pub fn execute_pair(
     let v = pflow::credit("done", load_done(deps.storage)?, Uint256::from(2u128))?;
     store_done(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
-    let response = Response::new().add_attribute("action", "pair").add_event(
-        Event::new("Pair")
-            .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller.clone()),
-    );
+    let response = Response::new()
+        .add_attribute("action", "pair")
+        .add_event(Event::new("Pair").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -159,7 +150,7 @@ pub fn execute_cycle(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_ready(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "cycle".into(),
             state: "ready".into(),
         });
@@ -173,13 +164,9 @@ pub fn execute_cycle(
     let v = pflow::credit("ready", load_ready(deps.storage)?, Uint256::from(1u128))?;
     store_ready(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
-    let response = Response::new().add_attribute("action", "cycle").add_event(
-        Event::new("Cycle")
-            .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller.clone()),
-    );
+    let response = Response::new()
+        .add_attribute("action", "cycle")
+        .add_event(Event::new("Cycle").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -193,7 +180,7 @@ pub fn execute_refill(
 
     // No token place ends above its capacity.
     if load_ready(deps.storage)? + Uint256::from(1u128) > Uint256::from(3u128) {
-        return Err(ContractError::CapacityExceeded {
+        return Err(ContractError::PflowCapacityExceeded {
             action: "refill".into(),
             state: "ready".into(),
         });
@@ -204,13 +191,9 @@ pub fn execute_refill(
     let v = pflow::credit("ready", load_ready(deps.storage)?, Uint256::from(1u128))?;
     store_ready(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
-    let response = Response::new().add_attribute("action", "refill").add_event(
-        Event::new("Refill")
-            .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller.clone()),
-    );
+    let response = Response::new()
+        .add_attribute("action", "refill")
+        .add_event(Event::new("Refill").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
