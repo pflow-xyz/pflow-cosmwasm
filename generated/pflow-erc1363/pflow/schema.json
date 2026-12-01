@@ -1,0 +1,599 @@
+{
+  "name": "ERC1363",
+  "version": "1.0.0",
+  "states": [
+    {
+      "id": "roles",
+      "initial": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": {
+          "$defaultAdmin": true
+        },
+        "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6": {
+          "$minter": true
+        }
+      },
+      "type": "map[bytes32]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "roleAdmin",
+      "type": "map[bytes32]bytes32",
+      "exported": true
+    },
+    {
+      "id": "totalSupply",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "balances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "allowances",
+      "type": "map[address]map[address]uint256",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "grantRole",
+      "guard": "!hasRole(role, account)",
+      "event_id": "RoleGranted",
+      "event_bindings": {
+        "role": "role",
+        "account": "account",
+        "sender": "caller"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "revokeRole",
+      "guard": "hasRole(role, account)",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "role": "role",
+        "sender": "caller",
+        "account": "account"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "renounceRole",
+      "guard": "callerConfirmation == caller && hasRole(role, callerConfirmation)",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "callerConfirmation",
+        "role": "role",
+        "sender": "caller"
+      }
+    },
+    {
+      "id": "transfer",
+      "guard": "to != address(0) && balances[caller] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "value": "value",
+        "from": "caller",
+        "to": "to"
+      }
+    },
+    {
+      "id": "approve",
+      "guard": "spender != address(0) && current == allowances[caller][spender]",
+      "event_id": "Approval",
+      "event_bindings": {
+        "owner": "caller",
+        "spender": "spender",
+        "value": "value"
+      }
+    },
+    {
+      "id": "transferFrom",
+      "guard": "from != address(0) && to != address(0) && allowances[from][caller] >= value && balances[from] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "to": "to",
+        "from": "from",
+        "value": "value"
+      }
+    },
+    {
+      "id": "mint",
+      "guard": "to != address(0)",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "to": "to",
+        "value": "amount",
+        "from": "address(0)"
+      },
+      "access": "onlyRole(MINTER_ROLE)"
+    },
+    {
+      "id": "burn",
+      "guard": "balances[caller] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "value": "value",
+        "to": "address(0)",
+        "from": "caller"
+      }
+    },
+    {
+      "id": "transferAndCall",
+      "guard": "to != address(0) && balances[caller] >= value && receiverAccepted",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "value": "value",
+        "to": "to",
+        "from": "caller"
+      },
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length > 0 && IERC1363Receiver(to).onTransferReceived(caller, caller, value, data) == IERC1363Receiver.onTransferReceived.selector"
+        }
+      ]
+    },
+    {
+      "id": "transferFromAndCall",
+      "guard": "from != address(0) && to != address(0) && allowances[from][caller] >= value && balances[from] >= value && receiverAccepted",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "to": "to",
+        "from": "from",
+        "value": "value"
+      },
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length > 0 && IERC1363Receiver(to).onTransferReceived(caller, from, value, data) == IERC1363Receiver.onTransferReceived.selector"
+        }
+      ]
+    },
+    {
+      "id": "approveAndCall",
+      "guard": "spender != address(0) && current == allowances[caller][spender] && spenderAccepted",
+      "event_id": "Approval",
+      "event_bindings": {
+        "owner": "caller",
+        "spender": "spender",
+        "value": "value"
+      },
+      "bindings": [
+        {
+          "name": "spenderAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "spender.code.length > 0 && IERC1363Spender(spender).onApprovalReceived(caller, value, data) == IERC1363Spender.onApprovalReceived.selector"
+        }
+      ]
+    }
+  ],
+  "arcs": [
+    {
+      "source": "grantRole",
+      "target": "roles",
+      "keys": [
+        "role",
+        "account"
+      ],
+      "value": "true"
+    },
+    {
+      "source": "roles",
+      "target": "revokeRole",
+      "keys": [
+        "role",
+        "account"
+      ]
+    },
+    {
+      "source": "roles",
+      "target": "renounceRole",
+      "keys": [
+        "role",
+        "callerConfirmation"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "transfer",
+      "keys": [
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "transfer",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "allowances",
+      "target": "approve",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "current"
+    },
+    {
+      "source": "approve",
+      "target": "allowances",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "allowances",
+      "target": "transferFrom",
+      "keys": [
+        "from",
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "balances",
+      "target": "transferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "transferFrom",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "mint",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "amount"
+    },
+    {
+      "source": "mint",
+      "target": "totalSupply",
+      "value": "amount"
+    },
+    {
+      "source": "balances",
+      "target": "burn",
+      "keys": [
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "totalSupply",
+      "target": "burn",
+      "value": "value"
+    },
+    {
+      "source": "balances",
+      "target": "transferAndCall",
+      "keys": [
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "transferAndCall",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "allowances",
+      "target": "transferFromAndCall",
+      "keys": [
+        "from",
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "balances",
+      "target": "transferFromAndCall",
+      "keys": [
+        "from"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "transferFromAndCall",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "allowances",
+      "target": "approveAndCall",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "current"
+    },
+    {
+      "source": "approveAndCall",
+      "target": "allowances",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "value"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "conservation",
+      "expr": "sum(balances) == totalSupply"
+    },
+    {
+      "id": "non_negative",
+      "expr": "forall a: balances[a] >= 0"
+    }
+  ],
+  "events": [
+    {
+      "id": "RoleGranted",
+      "signature": "RoleGranted(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleRevoked",
+      "signature": "RoleRevoked(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleAdminChanged",
+      "signature": "RoleAdminChanged(bytes32,bytes32,bytes32)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "previousAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "newAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "Transfer",
+      "signature": "Transfer(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "Approval",
+      "signature": "Approval(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "spender",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "id": "AccessControlUnauthorizedAccount",
+      "signature": "AccessControlUnauthorizedAccount(address,bytes32)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "neededRole",
+          "type": "bytes32"
+        }
+      ]
+    },
+    {
+      "id": "AccessControlBadConfirmation",
+      "signature": "AccessControlBadConfirmation()",
+      "parameters": []
+    },
+    {
+      "id": "ERC20InsufficientBalance",
+      "signature": "ERC20InsufficientBalance(address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        },
+        {
+          "name": "balance",
+          "type": "uint256"
+        },
+        {
+          "name": "needed",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidReceiver",
+      "signature": "ERC20InvalidReceiver(address)",
+      "parameters": [
+        {
+          "name": "receiver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidSender",
+      "signature": "ERC20InvalidSender(address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidSpender",
+      "signature": "ERC20InvalidSpender(address)",
+      "parameters": [
+        {
+          "name": "spender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InsufficientAllowance",
+      "signature": "ERC20InsufficientAllowance(address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "spender",
+          "type": "address"
+        },
+        {
+          "name": "allowance",
+          "type": "uint256"
+        },
+        {
+          "name": "needed",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC1363TransferFailed",
+      "signature": "ERC1363TransferFailed(address,uint256)",
+      "parameters": [
+        {
+          "name": "receiver",
+          "type": "address"
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC1363ApproveFailed",
+      "signature": "ERC1363ApproveFailed(address,uint256)",
+      "parameters": [
+        {
+          "name": "spender",
+          "type": "address"
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "name": "DEFAULT_ADMIN_ROLE",
+      "id": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "MINTER_ROLE",
+      "id": "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6"
+    }
+  ],
+  "genesis": [
+    {
+      "name": "defaultAdmin",
+      "type": "address"
+    },
+    {
+      "name": "minter",
+      "type": "address"
+    }
+  ]
+}

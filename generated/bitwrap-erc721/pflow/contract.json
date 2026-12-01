@@ -7,8 +7,6 @@
     "name": "ERC721",
     "version": "ERC-0721:1.0.0"
   },
-  "privileged": [
-    "mint"
-  ],
+  "reply": false,
   "wasm": "pflow_bitwrap_erc721.wasm"
 }

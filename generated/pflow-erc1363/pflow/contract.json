@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-erc1363",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_erc1363",
+  "model": {
+    "cid": "cid:51b70e8957960aebb96d7d6591c1ea4e68d105c285eaa82748687b9530c7bd0f",
+    "name": "ERC1363",
+    "version": "1.0.0"
+  },
+  "reply": true,
+  "wasm": "pflow_erc1363.wasm"
+}

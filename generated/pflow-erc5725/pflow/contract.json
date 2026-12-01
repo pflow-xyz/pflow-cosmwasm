@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-erc5725",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_erc5725",
+  "model": {
+    "cid": "cid:0a94cfa0ad1646dfe406387dab3d5930488af29f797103ae2121ca56e148a8ef",
+    "name": "ERC5725",
+    "version": "1.0.0"
+  },
+  "reply": true,
+  "wasm": "pflow_erc5725.wasm"
+}

@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-erc4907",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_erc4907",
+  "model": {
+    "cid": "cid:bfa945dd522c392c92944e06eb882903575776b2d127ec8a8abb4eb1912570a4",
+    "name": "ERC4907",
+    "version": "1.0.0"
+  },
+  "reply": true,
+  "wasm": "pflow_erc4907.wasm"
+}

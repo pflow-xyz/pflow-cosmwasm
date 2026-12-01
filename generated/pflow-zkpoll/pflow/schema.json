@@ -1,0 +1,247 @@
+{
+  "name": "ZKPoll",
+  "version": "1.0.0",
+  "states": [
+    {
+      "id": "owner",
+      "initial": "$initialOwner",
+      "type": "address",
+      "exported": true
+    },
+    {
+      "id": "pollConfig",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "voterRegistry",
+      "type": "map[uint256]uint256",
+      "exported": true
+    },
+    {
+      "id": "nullifiers",
+      "type": "map[uint256]bool",
+      "exported": true
+    },
+    {
+      "id": "tallies",
+      "type": "map[uint256]uint256",
+      "exported": true
+    },
+    {
+      "id": "registrySlots",
+      "kind": "token",
+      "initial": 0,
+      "type": "int"
+    }
+  ],
+  "actions": [
+    {
+      "id": "transferOwnership",
+      "guard": "newOwner != address(0)",
+      "event_id": "OwnershipTransferred",
+      "event_bindings": {
+        "previousOwner": "caller",
+        "newOwner": "newOwner"
+      },
+      "access": "onlyOwner"
+    },
+    {
+      "id": "renounceOwnership",
+      "event_id": "OwnershipTransferred",
+      "event_bindings": {
+        "previousOwner": "caller",
+        "newOwner": "address(0)"
+      },
+      "access": "onlyOwner"
+    },
+    {
+      "id": "createPoll",
+      "guard": "pollConfig == 0",
+      "event_id": "PollCreated",
+      "access": "onlyOwner"
+    },
+    {
+      "id": "registerVoter",
+      "guard": "pollConfig == 0 && weight > 0 && voterRegistry[commitment] == 0",
+      "event_id": "VoterRegistered",
+      "event_bindings": {
+        "commitment": "commitment",
+        "weight": "weight"
+      },
+      "access": "onlyOwner"
+    },
+    {
+      "id": "castVote",
+      "guard": "pollConfig == 1 && !nullifiers[nullifier] && weight > 0 && proofValid",
+      "event_id": "VoteCast",
+      "event_bindings": {
+        "nullifier": "nullifier",
+        "choice": "choice"
+      },
+      "bindings": [
+        {
+          "name": "proofValid",
+          "type": "bool",
+          "source": "verifier",
+          "call": "Groth16 verify(proof, public inputs [registry root, nullifier, choice, weight]): the voter holds a registered commitment of this weight, and the nullifier is derived from it"
+        }
+      ]
+    },
+    {
+      "id": "closePoll",
+      "guard": "pollConfig == 1",
+      "event_id": "PollClosed",
+      "access": "onlyOwner"
+    }
+  ],
+  "arcs": [
+    {
+      "source": "owner",
+      "target": "transferOwnership"
+    },
+    {
+      "source": "transferOwnership",
+      "target": "owner",
+      "value": "newOwner"
+    },
+    {
+      "source": "owner",
+      "target": "renounceOwnership"
+    },
+    {
+      "source": "createPoll",
+      "target": "pollConfig",
+      "value": "1"
+    },
+    {
+      "source": "registerVoter",
+      "target": "registrySlots"
+    },
+    {
+      "source": "registerVoter",
+      "target": "voterRegistry",
+      "keys": [
+        "commitment"
+      ],
+      "value": "weight"
+    },
+    {
+      "source": "registrySlots",
+      "target": "castVote"
+    },
+    {
+      "source": "castVote",
+      "target": "nullifiers",
+      "keys": [
+        "nullifier"
+      ],
+      "value": "true"
+    },
+    {
+      "source": "castVote",
+      "target": "tallies",
+      "keys": [
+        "choice"
+      ],
+      "value": "weight"
+    },
+    {
+      "source": "closePoll",
+      "target": "pollConfig",
+      "value": "1"
+    }
+  ],
+  "constraints": [
+    {
+      "id": "oneVotePerSlot",
+      "expr": "count(nullifiers) + registrySlots == count(voterRegistry)"
+    }
+  ],
+  "events": [
+    {
+      "id": "OwnershipTransferred",
+      "signature": "OwnershipTransferred(address,address)",
+      "parameters": [
+        {
+          "name": "previousOwner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "newOwner",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "PollCreated",
+      "signature": "PollCreated()",
+      "parameters": []
+    },
+    {
+      "id": "VoterRegistered",
+      "signature": "VoterRegistered(uint256,uint256)",
+      "parameters": [
+        {
+          "name": "commitment",
+          "type": "uint256",
+          "indexed": true
+        },
+        {
+          "name": "weight",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "VoteCast",
+      "signature": "VoteCast(uint256,uint256)",
+      "parameters": [
+        {
+          "name": "nullifier",
+          "type": "uint256",
+          "indexed": true
+        },
+        {
+          "name": "choice",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "PollClosed",
+      "signature": "PollClosed()",
+      "parameters": []
+    }
+  ],
+  "errors": [
+    {
+      "id": "OwnableUnauthorizedAccount",
+      "signature": "OwnableUnauthorizedAccount(address)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "OwnableInvalidOwner",
+      "signature": "OwnableInvalidOwner(address)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    }
+  ],
+  "genesis": [
+    {
+      "name": "initialOwner",
+      "type": "address"
+    }
+  ]
+}

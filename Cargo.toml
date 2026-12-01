@@ -11,16 +11,16 @@ publish = false
 
 [dependencies]
 # pflow-rs by exact git rev: bump REV in all three lines together.
-pflow-tokenmodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "32ca3523d93d78c8deb8feb5d84f46dc2d97e783" }
-pflow-metamodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "32ca3523d93d78c8deb8feb5d84f46dc2d97e783" }
-pflow-dsl = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "32ca3523d93d78c8deb8feb5d84f46dc2d97e783" }
+pflow-tokenmodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "468a7e44c8a6862ef2c2549943b5c6955f9cb6ca" }
+pflow-metamodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "468a7e44c8a6862ef2c2549943b5c6955f9cb6ca" }
+pflow-dsl = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "468a7e44c8a6862ef2c2549943b5c6955f9cb6ca" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
 
 [workspace]
-members = [".", "generated/*", "wasm-parity", "conformance"]
+members = [".", "harness", "generated/*", "wasm-parity", "conformance"]
 resolver = "2"
 
 # The contracts' wasm build (CosmWasm's usual release settings).

@@ -1,0 +1,1928 @@
+{
+  "name": "Combined",
+  "version": "1.0.0",
+  "states": [
+    {
+      "id": "roles",
+      "initial": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": {
+          "$defaultAdmin": true
+        },
+        "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6": {
+          "$minter": true
+        }
+      },
+      "type": "map[bytes32]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "roleAdmin",
+      "type": "map[bytes32]bytes32",
+      "exported": true
+    },
+    {
+      "id": "totalSupply",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "balances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "allowances",
+      "type": "map[address]map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "tokenBalances",
+      "type": "map[uint256]map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "tokenOperatorApprovals",
+      "type": "map[address]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "tokenSupply",
+      "type": "map[uint256]uint256",
+      "exported": true
+    },
+    {
+      "id": "vaultTotalSupply",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "vaultBalances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "vaultAllowances",
+      "type": "map[address]map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "vaultTotalAssets",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "vestOwners",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "vestBalances",
+      "type": "map[address]uint256",
+      "exported": true
+    },
+    {
+      "id": "vestTokenApprovals",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "vestOperatorApprovals",
+      "type": "map[address]map[address]bool",
+      "exported": true
+    },
+    {
+      "id": "vestSchedules",
+      "type": "map[uint256]VestingSchedule",
+      "exported": true
+    },
+    {
+      "id": "vestClaimed",
+      "type": "map[uint256]uint256",
+      "exported": true
+    },
+    {
+      "id": "vestCreators",
+      "type": "map[uint256]address",
+      "exported": true
+    },
+    {
+      "id": "vestTotalLocked",
+      "type": "uint256",
+      "exported": true
+    },
+    {
+      "id": "vestNextTokenId",
+      "initial": 1,
+      "type": "uint256",
+      "exported": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "grantRole",
+      "guard": "!hasRole(role, account)",
+      "event_id": "RoleGranted",
+      "event_bindings": {
+        "role": "role",
+        "account": "account",
+        "sender": "caller"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "revokeRole",
+      "guard": "hasRole(role, account)",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "account",
+        "sender": "caller",
+        "role": "role"
+      },
+      "access": "onlyRole(getRoleAdmin(role))"
+    },
+    {
+      "id": "renounceRole",
+      "guard": "callerConfirmation == caller && hasRole(role, callerConfirmation)",
+      "event_id": "RoleRevoked",
+      "event_bindings": {
+        "account": "callerConfirmation",
+        "role": "role",
+        "sender": "caller"
+      }
+    },
+    {
+      "id": "transfer",
+      "guard": "to != address(0) && balances[caller] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "caller",
+        "to": "to",
+        "value": "value"
+      }
+    },
+    {
+      "id": "approve",
+      "guard": "spender != address(0) && current == allowances[caller][spender]",
+      "event_id": "Approval",
+      "event_bindings": {
+        "owner": "caller",
+        "spender": "spender",
+        "value": "value"
+      }
+    },
+    {
+      "id": "transferFrom",
+      "guard": "from != address(0) && to != address(0) && allowances[from][caller] >= value && balances[from] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "from",
+        "value": "value",
+        "to": "to"
+      }
+    },
+    {
+      "id": "mint",
+      "guard": "to != address(0)",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "from": "address(0)",
+        "to": "to",
+        "value": "amount"
+      },
+      "access": "onlyRole(MINTER_ROLE)"
+    },
+    {
+      "id": "burn",
+      "guard": "balances[caller] >= value",
+      "event_id": "Transfer",
+      "event_bindings": {
+        "value": "value",
+        "to": "address(0)",
+        "from": "caller"
+      }
+    },
+    {
+      "id": "tokenSafeTransferFrom",
+      "guard": "from != address(0) && to != address(0) && (caller == from || tokenOperatorApprovals[from][caller]) && tokenBalances[id][from] >= value && receiverAccepted",
+      "event_id": "TokenTransferSingle",
+      "event_bindings": {
+        "id": "id",
+        "to": "to",
+        "operator": "caller",
+        "from": "from",
+        "value": "value"
+      },
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector"
+        }
+      ]
+    },
+    {
+      "id": "tokenSafeBatchTransferFrom",
+      "guard": "from != address(0) && to != address(0) && (caller == from || tokenOperatorApprovals[from][caller]) && len(ids) == len(values) && receiverAccepted",
+      "event_id": "TokenTransferBatch",
+      "event_bindings": {
+        "ids": "ids",
+        "values": "values",
+        "operator": "caller",
+        "to": "to",
+        "from": "from"
+      },
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector"
+        }
+      ]
+    },
+    {
+      "id": "tokenSetApprovalForAll",
+      "guard": "operator != address(0)",
+      "event_id": "TokenApprovalForAll",
+      "event_bindings": {
+        "account": "caller",
+        "operator": "operator",
+        "approved": "approved"
+      }
+    },
+    {
+      "id": "tokenMint",
+      "guard": "to != address(0) && receiverAccepted",
+      "event_id": "TokenTransferSingle",
+      "event_bindings": {
+        "from": "address(0)",
+        "id": "id",
+        "operator": "caller",
+        "to": "to",
+        "value": "value"
+      },
+      "access": "onlyRole(MINTER_ROLE)",
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector"
+        }
+      ]
+    },
+    {
+      "id": "tokenMintBatch",
+      "guard": "to != address(0) && len(ids) == len(values) && receiverAccepted",
+      "event_id": "TokenTransferBatch",
+      "event_bindings": {
+        "values": "values",
+        "operator": "caller",
+        "from": "address(0)",
+        "to": "to",
+        "ids": "ids"
+      },
+      "access": "onlyRole(MINTER_ROLE)",
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector"
+        }
+      ]
+    },
+    {
+      "id": "tokenBurn",
+      "guard": "account != address(0) && (caller == account || tokenOperatorApprovals[account][caller]) && tokenBalances[id][account] >= value",
+      "event_id": "TokenTransferSingle",
+      "event_bindings": {
+        "from": "account",
+        "id": "id",
+        "value": "value",
+        "operator": "caller",
+        "to": "address(0)"
+      }
+    },
+    {
+      "id": "tokenBurnBatch",
+      "guard": "account != address(0) && (caller == account || tokenOperatorApprovals[account][caller]) && len(ids) == len(values)",
+      "event_id": "TokenTransferBatch",
+      "event_bindings": {
+        "from": "account",
+        "ids": "ids",
+        "values": "values",
+        "operator": "caller",
+        "to": "address(0)"
+      }
+    },
+    {
+      "id": "vaultTransfer",
+      "guard": "to != address(0) && vaultBalances[caller] >= value",
+      "event_id": "VaultTransfer",
+      "event_bindings": {
+        "from": "caller",
+        "to": "to",
+        "value": "value"
+      }
+    },
+    {
+      "id": "vaultApprove",
+      "guard": "spender != address(0) && current == vaultAllowances[caller][spender]",
+      "event_id": "VaultApproval",
+      "event_bindings": {
+        "spender": "spender",
+        "value": "value",
+        "owner": "caller"
+      }
+    },
+    {
+      "id": "vaultTransferFrom",
+      "guard": "from != address(0) && to != address(0) && vaultAllowances[from][caller] >= value && vaultBalances[from] >= value",
+      "event_id": "VaultTransfer",
+      "event_bindings": {
+        "from": "from",
+        "value": "value",
+        "to": "to"
+      }
+    },
+    {
+      "id": "vaultDeposit",
+      "guard": "receiver != address(0) && shares == assets * (vaultTotalSupply + 1) / (vaultTotalAssets + 1)",
+      "event_id": "VaultDeposit",
+      "event_bindings": {
+        "assets": "assets",
+        "owner": "receiver",
+        "sender": "caller",
+        "shares": "shares"
+      }
+    },
+    {
+      "id": "vaultMint",
+      "guard": "receiver != address(0) && assets == (shares * (vaultTotalAssets + 1) + vaultTotalSupply) / (vaultTotalSupply + 1)",
+      "event_id": "VaultDeposit",
+      "event_bindings": {
+        "assets": "assets",
+        "owner": "receiver",
+        "shares": "shares",
+        "sender": "caller"
+      }
+    },
+    {
+      "id": "vaultWithdraw",
+      "guard": "receiver != address(0) && assets <= maxWithdraw && shares == (assets * (vaultTotalSupply + 1) + vaultTotalAssets) / (vaultTotalAssets + 1) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares))",
+      "event_id": "VaultWithdraw",
+      "event_bindings": {
+        "receiver": "receiver",
+        "shares": "shares",
+        "sender": "caller",
+        "assets": "assets",
+        "owner": "shareOwner"
+      },
+      "bindings": [
+        {
+          "name": "maxWithdraw",
+          "type": "uint256",
+          "source": "view",
+          "call": "maxWithdraw(shareOwner)"
+        }
+      ]
+    },
+    {
+      "id": "vaultRedeem",
+      "guard": "receiver != address(0) && shares <= maxRedeem && assets == shares * (vaultTotalAssets + 1) / (vaultTotalSupply + 1) && ((caller == shareOwner && allowanceSpent == 0) || (caller != shareOwner && allowanceSpent == shares))",
+      "event_id": "VaultWithdraw",
+      "event_bindings": {
+        "sender": "caller",
+        "owner": "shareOwner",
+        "receiver": "receiver",
+        "assets": "assets",
+        "shares": "shares"
+      },
+      "bindings": [
+        {
+          "name": "maxRedeem",
+          "type": "uint256",
+          "source": "view",
+          "call": "maxRedeem(shareOwner)"
+        }
+      ]
+    },
+    {
+      "id": "vaultHarvest",
+      "access": "onlyRole(MINTER_ROLE)"
+    },
+    {
+      "id": "vestTransferFrom",
+      "guard": "from != address(0) && to != address(0) && vestOwners[tokenId] == from && (caller == from || vestTokenApprovals[tokenId] == caller || vestOperatorApprovals[from][caller])",
+      "event_id": "VestTransfer",
+      "event_bindings": {
+        "from": "from",
+        "to": "to",
+        "tokenId": "tokenId"
+      }
+    },
+    {
+      "id": "vestSafeTransferFrom",
+      "guard": "from != address(0) && to != address(0) && vestOwners[tokenId] == from && (caller == from || vestTokenApprovals[tokenId] == caller || vestOperatorApprovals[from][caller]) && receiverAccepted",
+      "event_id": "VestTransfer",
+      "event_bindings": {
+        "tokenId": "tokenId",
+        "to": "to",
+        "from": "from"
+      },
+      "bindings": [
+        {
+          "name": "receiverAccepted",
+          "type": "bool",
+          "source": "callback",
+          "call": "to.code.length == 0 || IERC721Receiver(to).onERC721Received(caller, from, tokenId, data) == IERC721Receiver.onERC721Received.selector"
+        }
+      ]
+    },
+    {
+      "id": "vestApprove",
+      "guard": "vestOwners[tokenId] != address(0) && (vestOwners[tokenId] == caller || vestOperatorApprovals[vestOwners[tokenId]][caller])",
+      "event_id": "VestApproval",
+      "event_bindings": {
+        "approved": "to",
+        "tokenId": "tokenId",
+        "owner": "vestOwners[tokenId]"
+      }
+    },
+    {
+      "id": "vestSetApprovalForAll",
+      "guard": "operator != address(0)",
+      "event_id": "VestApprovalForAll",
+      "event_bindings": {
+        "approved": "approved",
+        "owner": "caller",
+        "operator": "operator"
+      }
+    },
+    {
+      "id": "vestCreate",
+      "guard": "tokenId == vestNextTokenId && beneficiary != address(0) && total > 0 && schedule.total == total && schedule.end > schedule.start && schedule.revokedAt == 0",
+      "event_id": "VestTransfer",
+      "event_bindings": {
+        "from": "address(0)",
+        "tokenId": "tokenId",
+        "to": "beneficiary"
+      }
+    },
+    {
+      "id": "vestClaim",
+      "guard": "vestOwners[tokenId] == caller && vestedAmount <= vestSchedules[tokenId].total && vestedAmount > vestClaimed[tokenId] && claimAmount == vestedAmount - vestClaimed[tokenId]",
+      "event_id": "VestPayoutClaimed",
+      "event_bindings": {
+        "tokenId": "tokenId",
+        "recipient": "caller",
+        "claimAmount": "claimAmount"
+      },
+      "bindings": [
+        {
+          "name": "vestedAmount",
+          "type": "uint256",
+          "source": "view",
+          "call": "vestedPayout(tokenId) = revokedAt != 0 ? total : now < start ? 0 : now >= end ? total : total * (now - start) / (end - start), over schedules[tokenId] at block time now"
+        }
+      ]
+    },
+    {
+      "id": "vestRevoke",
+      "guard": "vestCreators[tokenId] == caller && vestSchedules[tokenId].revocable && vestSchedules[tokenId].revokedAt == 0 && now > 0 && vestedAmount <= vestSchedules[tokenId].total && unvestedAmount == vestSchedules[tokenId].total - vestedAmount && revoked.total == vestedAmount && revoked.start == vestSchedules[tokenId].start && revoked.end == vestSchedules[tokenId].end && !revoked.revocable && revoked.revokedAt == now",
+      "bindings": [
+        {
+          "name": "now",
+          "type": "uint256",
+          "source": "clock",
+          "call": "block.timestamp"
+        },
+        {
+          "name": "vestedAmount",
+          "type": "uint256",
+          "source": "view",
+          "call": "vestedPayout(tokenId) = revokedAt != 0 ? total : now < start ? 0 : now >= end ? total : total * (now - start) / (end - start), over schedules[tokenId] at block time now"
+        }
+      ]
+    },
+    {
+      "id": "vestBurn",
+      "guard": "from != address(0) && from == caller && vestOwners[tokenId] == from && vestClaimed[tokenId] >= vestSchedules[tokenId].total && claimedAmount == vestClaimed[tokenId]",
+      "event_id": "VestTransfer",
+      "event_bindings": {
+        "tokenId": "tokenId",
+        "from": "from",
+        "to": "address(0)"
+      }
+    }
+  ],
+  "arcs": [
+    {
+      "source": "grantRole",
+      "target": "roles",
+      "keys": [
+        "role",
+        "account"
+      ],
+      "value": "true"
+    },
+    {
+      "source": "roles",
+      "target": "revokeRole",
+      "keys": [
+        "role",
+        "account"
+      ]
+    },
+    {
+      "source": "roles",
+      "target": "renounceRole",
+      "keys": [
+        "role",
+        "callerConfirmation"
+      ]
+    },
+    {
+      "source": "balances",
+      "target": "transfer",
+      "keys": [
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "transfer",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "allowances",
+      "target": "approve",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "current"
+    },
+    {
+      "source": "approve",
+      "target": "allowances",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "allowances",
+      "target": "transferFrom",
+      "keys": [
+        "from",
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "balances",
+      "target": "transferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "transferFrom",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "mint",
+      "target": "balances",
+      "keys": [
+        "to"
+      ],
+      "value": "amount"
+    },
+    {
+      "source": "mint",
+      "target": "totalSupply",
+      "value": "amount"
+    },
+    {
+      "source": "balances",
+      "target": "burn",
+      "keys": [
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "totalSupply",
+      "target": "burn",
+      "value": "value"
+    },
+    {
+      "source": "tokenBalances",
+      "target": "tokenSafeTransferFrom",
+      "keys": [
+        "id",
+        "from"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "tokenSafeTransferFrom",
+      "target": "tokenBalances",
+      "keys": [
+        "id",
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "tokenBalances",
+      "target": "tokenSafeBatchTransferFrom",
+      "keys": [
+        "ids",
+        "from"
+      ],
+      "value": "values",
+      "batch": true
+    },
+    {
+      "source": "tokenSafeBatchTransferFrom",
+      "target": "tokenBalances",
+      "keys": [
+        "ids",
+        "to"
+      ],
+      "value": "values",
+      "batch": true
+    },
+    {
+      "source": "tokenOperatorApprovals",
+      "target": "tokenSetApprovalForAll",
+      "keys": [
+        "caller",
+        "operator"
+      ]
+    },
+    {
+      "source": "tokenSetApprovalForAll",
+      "target": "tokenOperatorApprovals",
+      "keys": [
+        "caller",
+        "operator"
+      ],
+      "value": "approved"
+    },
+    {
+      "source": "tokenMint",
+      "target": "tokenBalances",
+      "keys": [
+        "id",
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "tokenMint",
+      "target": "tokenSupply",
+      "keys": [
+        "id"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "tokenMintBatch",
+      "target": "tokenBalances",
+      "keys": [
+        "ids",
+        "to"
+      ],
+      "value": "values",
+      "batch": true
+    },
+    {
+      "source": "tokenMintBatch",
+      "target": "tokenSupply",
+      "keys": [
+        "ids"
+      ],
+      "value": "values",
+      "batch": true
+    },
+    {
+      "source": "tokenBalances",
+      "target": "tokenBurn",
+      "keys": [
+        "id",
+        "account"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "tokenSupply",
+      "target": "tokenBurn",
+      "keys": [
+        "id"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "tokenBalances",
+      "target": "tokenBurnBatch",
+      "keys": [
+        "ids",
+        "account"
+      ],
+      "value": "values",
+      "batch": true
+    },
+    {
+      "source": "tokenSupply",
+      "target": "tokenBurnBatch",
+      "keys": [
+        "ids"
+      ],
+      "value": "values",
+      "batch": true
+    },
+    {
+      "source": "vaultBalances",
+      "target": "vaultTransfer",
+      "keys": [
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "vaultTransfer",
+      "target": "vaultBalances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "vaultAllowances",
+      "target": "vaultApprove",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "current"
+    },
+    {
+      "source": "vaultApprove",
+      "target": "vaultAllowances",
+      "keys": [
+        "caller",
+        "spender"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "vaultAllowances",
+      "target": "vaultTransferFrom",
+      "keys": [
+        "from",
+        "caller"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "vaultBalances",
+      "target": "vaultTransferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "vaultTransferFrom",
+      "target": "vaultBalances",
+      "keys": [
+        "to"
+      ],
+      "value": "value"
+    },
+    {
+      "source": "balances",
+      "target": "vaultDeposit",
+      "keys": [
+        "caller"
+      ],
+      "value": "assets"
+    },
+    {
+      "source": "vaultDeposit",
+      "target": "vaultTotalAssets",
+      "value": "assets"
+    },
+    {
+      "source": "vaultDeposit",
+      "target": "vaultBalances",
+      "keys": [
+        "receiver"
+      ],
+      "value": "shares"
+    },
+    {
+      "source": "vaultDeposit",
+      "target": "vaultTotalSupply",
+      "value": "shares"
+    },
+    {
+      "source": "balances",
+      "target": "vaultMint",
+      "keys": [
+        "caller"
+      ],
+      "value": "assets"
+    },
+    {
+      "source": "vaultMint",
+      "target": "vaultTotalAssets",
+      "value": "assets"
+    },
+    {
+      "source": "vaultMint",
+      "target": "vaultBalances",
+      "keys": [
+        "receiver"
+      ],
+      "value": "shares"
+    },
+    {
+      "source": "vaultMint",
+      "target": "vaultTotalSupply",
+      "value": "shares"
+    },
+    {
+      "source": "vaultAllowances",
+      "target": "vaultWithdraw",
+      "keys": [
+        "shareOwner",
+        "caller"
+      ],
+      "value": "allowanceSpent"
+    },
+    {
+      "source": "vaultBalances",
+      "target": "vaultWithdraw",
+      "keys": [
+        "shareOwner"
+      ],
+      "value": "shares"
+    },
+    {
+      "source": "vaultTotalSupply",
+      "target": "vaultWithdraw",
+      "value": "shares"
+    },
+    {
+      "source": "vaultTotalAssets",
+      "target": "vaultWithdraw",
+      "value": "assets"
+    },
+    {
+      "source": "vaultWithdraw",
+      "target": "balances",
+      "keys": [
+        "receiver"
+      ],
+      "value": "assets"
+    },
+    {
+      "source": "vaultAllowances",
+      "target": "vaultRedeem",
+      "keys": [
+        "shareOwner",
+        "caller"
+      ],
+      "value": "allowanceSpent"
+    },
+    {
+      "source": "vaultBalances",
+      "target": "vaultRedeem",
+      "keys": [
+        "shareOwner"
+      ],
+      "value": "shares"
+    },
+    {
+      "source": "vaultTotalSupply",
+      "target": "vaultRedeem",
+      "value": "shares"
+    },
+    {
+      "source": "vaultTotalAssets",
+      "target": "vaultRedeem",
+      "value": "assets"
+    },
+    {
+      "source": "vaultRedeem",
+      "target": "balances",
+      "keys": [
+        "receiver"
+      ],
+      "value": "assets"
+    },
+    {
+      "source": "vaultHarvest",
+      "target": "vaultTotalAssets",
+      "value": "assets"
+    },
+    {
+      "source": "vaultHarvest",
+      "target": "totalSupply",
+      "value": "assets"
+    },
+    {
+      "source": "vestOwners",
+      "target": "vestTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestTransferFrom",
+      "target": "vestOwners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "vestTokenApprovals",
+      "target": "vestTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestBalances",
+      "target": "vestTransferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "vestTransferFrom",
+      "target": "vestBalances",
+      "keys": [
+        "to"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "vestOwners",
+      "target": "vestSafeTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestSafeTransferFrom",
+      "target": "vestOwners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "vestTokenApprovals",
+      "target": "vestSafeTransferFrom",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestBalances",
+      "target": "vestSafeTransferFrom",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "vestSafeTransferFrom",
+      "target": "vestBalances",
+      "keys": [
+        "to"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "vestTokenApprovals",
+      "target": "vestApprove",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestApprove",
+      "target": "vestTokenApprovals",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "to"
+    },
+    {
+      "source": "vestOperatorApprovals",
+      "target": "vestSetApprovalForAll",
+      "keys": [
+        "caller",
+        "operator"
+      ]
+    },
+    {
+      "source": "vestSetApprovalForAll",
+      "target": "vestOperatorApprovals",
+      "keys": [
+        "caller",
+        "operator"
+      ],
+      "value": "approved"
+    },
+    {
+      "source": "balances",
+      "target": "vestCreate",
+      "keys": [
+        "caller"
+      ],
+      "value": "total"
+    },
+    {
+      "source": "vestCreate",
+      "target": "vestTotalLocked",
+      "value": "total"
+    },
+    {
+      "source": "vestCreate",
+      "target": "vestSchedules",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "schedule"
+    },
+    {
+      "source": "vestCreate",
+      "target": "vestOwners",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "beneficiary"
+    },
+    {
+      "source": "vestCreate",
+      "target": "vestBalances",
+      "keys": [
+        "beneficiary"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "vestCreate",
+      "target": "vestCreators",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "caller"
+    },
+    {
+      "source": "vestCreate",
+      "target": "vestNextTokenId",
+      "value": "1"
+    },
+    {
+      "source": "vestClaim",
+      "target": "vestClaimed",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "claimAmount"
+    },
+    {
+      "source": "vestTotalLocked",
+      "target": "vestClaim",
+      "value": "claimAmount"
+    },
+    {
+      "source": "vestClaim",
+      "target": "balances",
+      "keys": [
+        "caller"
+      ],
+      "value": "claimAmount"
+    },
+    {
+      "source": "vestSchedules",
+      "target": "vestRevoke",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestRevoke",
+      "target": "vestSchedules",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "revoked"
+    },
+    {
+      "source": "vestTotalLocked",
+      "target": "vestRevoke",
+      "value": "unvestedAmount"
+    },
+    {
+      "source": "vestRevoke",
+      "target": "balances",
+      "keys": [
+        "caller"
+      ],
+      "value": "unvestedAmount"
+    },
+    {
+      "source": "vestOwners",
+      "target": "vestBurn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestTokenApprovals",
+      "target": "vestBurn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestBalances",
+      "target": "vestBurn",
+      "keys": [
+        "from"
+      ],
+      "value": "1"
+    },
+    {
+      "source": "vestSchedules",
+      "target": "vestBurn",
+      "keys": [
+        "tokenId"
+      ]
+    },
+    {
+      "source": "vestClaimed",
+      "target": "vestBurn",
+      "keys": [
+        "tokenId"
+      ],
+      "value": "claimedAmount"
+    },
+    {
+      "source": "vestCreators",
+      "target": "vestBurn",
+      "keys": [
+        "tokenId"
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "tokenTokenSupply",
+      "expr": "forall t: sum(tokenBalances[t]) == tokenSupply[t]"
+    },
+    {
+      "id": "vestOwnership",
+      "expr": "forall t: vestOwners[t] != address(0) => vestBalances[vestOwners[t]] >= 1"
+    },
+    {
+      "id": "vestSupply",
+      "expr": "count(vestOwners) == sum(vestBalances)"
+    },
+    {
+      "id": "vestClaimedWithinTotal",
+      "expr": "forall t: vestClaimed[t] <= vestSchedules[t].total"
+    },
+    {
+      "id": "fungibleConservation",
+      "expr": "sum(balances) + vaultTotalAssets + vestTotalLocked == totalSupply"
+    },
+    {
+      "id": "vaultSharesConservation",
+      "expr": "sum(vaultBalances) == vaultTotalSupply"
+    }
+  ],
+  "events": [
+    {
+      "id": "RoleGranted",
+      "signature": "RoleGranted(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleRevoked",
+      "signature": "RoleRevoked(bytes32,address,address)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "RoleAdminChanged",
+      "signature": "RoleAdminChanged(bytes32,bytes32,bytes32)",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "previousAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        },
+        {
+          "name": "newAdminRole",
+          "type": "bytes32",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "Transfer",
+      "signature": "Transfer(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "Approval",
+      "signature": "Approval(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "spender",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "TokenTransferSingle",
+      "signature": "TokenTransferSingle(address,address,address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "id",
+          "type": "uint256"
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "TokenTransferBatch",
+      "signature": "TokenTransferBatch(address,address,address,uint256[],uint256[])",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "ids",
+          "type": "uint256[]"
+        },
+        {
+          "name": "values",
+          "type": "uint256[]"
+        }
+      ]
+    },
+    {
+      "id": "TokenApprovalForAll",
+      "signature": "TokenApprovalForAll(address,address,bool)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "operator",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "approved",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "id": "VaultTransfer",
+      "signature": "VaultTransfer(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "VaultApproval",
+      "signature": "VaultApproval(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "spender",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "value",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "VaultDeposit",
+      "signature": "VaultDeposit(address,address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "assets",
+          "type": "uint256"
+        },
+        {
+          "name": "shares",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "VaultWithdraw",
+      "signature": "VaultWithdraw(address,address,address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "receiver",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "assets",
+          "type": "uint256"
+        },
+        {
+          "name": "shares",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "VestTransfer",
+      "signature": "VestTransfer(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "VestApproval",
+      "signature": "VestApproval(address,address,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "approved",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        }
+      ]
+    },
+    {
+      "id": "VestApprovalForAll",
+      "signature": "VestApprovalForAll(address,address,bool)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "operator",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "approved",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "id": "VestPayoutClaimed",
+      "signature": "VestPayoutClaimed(uint256,address,uint256)",
+      "parameters": [
+        {
+          "name": "tokenId",
+          "type": "uint256",
+          "indexed": true
+        },
+        {
+          "name": "recipient",
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "name": "claimAmount",
+          "type": "uint256"
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "id": "AccessControlUnauthorizedAccount",
+      "signature": "AccessControlUnauthorizedAccount(address,bytes32)",
+      "parameters": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "neededRole",
+          "type": "bytes32"
+        }
+      ]
+    },
+    {
+      "id": "AccessControlBadConfirmation",
+      "signature": "AccessControlBadConfirmation()",
+      "parameters": []
+    },
+    {
+      "id": "ERC20InsufficientBalance",
+      "signature": "ERC20InsufficientBalance(address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        },
+        {
+          "name": "balance",
+          "type": "uint256"
+        },
+        {
+          "name": "needed",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidReceiver",
+      "signature": "ERC20InvalidReceiver(address)",
+      "parameters": [
+        {
+          "name": "receiver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidSender",
+      "signature": "ERC20InvalidSender(address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InvalidSpender",
+      "signature": "ERC20InvalidSpender(address)",
+      "parameters": [
+        {
+          "name": "spender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC20InsufficientAllowance",
+      "signature": "ERC20InsufficientAllowance(address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "spender",
+          "type": "address"
+        },
+        {
+          "name": "allowance",
+          "type": "uint256"
+        },
+        {
+          "name": "needed",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC1155InsufficientBalance",
+      "signature": "ERC1155InsufficientBalance(address,uint256,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        },
+        {
+          "name": "balance",
+          "type": "uint256"
+        },
+        {
+          "name": "needed",
+          "type": "uint256"
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC1155InvalidSender",
+      "signature": "ERC1155InvalidSender(address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC1155InvalidReceiver",
+      "signature": "ERC1155InvalidReceiver(address)",
+      "parameters": [
+        {
+          "name": "receiver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC1155MissingApprovalForAll",
+      "signature": "ERC1155MissingApprovalForAll(address,address)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address"
+        },
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC1155InvalidOperator",
+      "signature": "ERC1155InvalidOperator(address)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC1155InvalidArrayLength",
+      "signature": "ERC1155InvalidArrayLength(uint256,uint256)",
+      "parameters": [
+        {
+          "name": "idsLength",
+          "type": "uint256"
+        },
+        {
+          "name": "valuesLength",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC4626ExceededMaxWithdraw",
+      "signature": "ERC4626ExceededMaxWithdraw(address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address"
+        },
+        {
+          "name": "assets",
+          "type": "uint256"
+        },
+        {
+          "name": "max",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC4626ExceededMaxRedeem",
+      "signature": "ERC4626ExceededMaxRedeem(address,uint256,uint256)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address"
+        },
+        {
+          "name": "shares",
+          "type": "uint256"
+        },
+        {
+          "name": "max",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidOwner",
+      "signature": "ERC721InvalidOwner(address)",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721NonexistentToken",
+      "signature": "ERC721NonexistentToken(uint256)",
+      "parameters": [
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC721IncorrectOwner",
+      "signature": "ERC721IncorrectOwner(address,uint256,address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        },
+        {
+          "name": "owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidSender",
+      "signature": "ERC721InvalidSender(address)",
+      "parameters": [
+        {
+          "name": "sender",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidReceiver",
+      "signature": "ERC721InvalidReceiver(address)",
+      "parameters": [
+        {
+          "name": "receiver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InsufficientApproval",
+      "signature": "ERC721InsufficientApproval(address,uint256)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address"
+        },
+        {
+          "name": "tokenId",
+          "type": "uint256"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidApprover",
+      "signature": "ERC721InvalidApprover(address)",
+      "parameters": [
+        {
+          "name": "approver",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "id": "ERC721InvalidOperator",
+      "signature": "ERC721InvalidOperator(address)",
+      "parameters": [
+        {
+          "name": "operator",
+          "type": "address"
+        }
+      ]
+    }
+  ],
+  "types": [
+    {
+      "name": "VestingSchedule",
+      "fields": [
+        {
+          "name": "total",
+          "type": "uint256"
+        },
+        {
+          "name": "start",
+          "type": "uint256"
+        },
+        {
+          "name": "end",
+          "type": "uint256"
+        },
+        {
+          "name": "revocable",
+          "type": "bool"
+        },
+        {
+          "name": "revokedAt",
+          "type": "uint256"
+        }
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "name": "DEFAULT_ADMIN_ROLE",
+      "id": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "MINTER_ROLE",
+      "id": "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6"
+    }
+  ],
+  "genesis": [
+    {
+      "name": "defaultAdmin",
+      "type": "address"
+    },
+    {
+      "name": "minter",
+      "type": "address"
+    }
+  ]
+}

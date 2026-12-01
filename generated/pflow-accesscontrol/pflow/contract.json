@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-accesscontrol",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_accesscontrol",
+  "model": {
+    "cid": "cid:dc766a725955866d929215f32e0559a57bdd557add57855b6d3e8c547bafc1c3",
+    "name": "AccessControl",
+    "version": "1.0.0"
+  },
+  "reply": false,
+  "wasm": "pflow_accesscontrol.wasm"
+}

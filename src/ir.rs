@@ -127,6 +127,14 @@ impl Effect {
     }
 }
 
+/// What an event attribute carries: an operand, or an expression over the
+/// input marking (`owner = owners[tokenId]`), read before the effect.
+#[derive(Debug, Clone)]
+pub enum EventSrc {
+    Op(Operand),
+    Expr(Node, Scalar),
+}
+
 #[derive(Debug, Clone)]
 pub struct Param {
     /// The schema's name (`tokenId`).
@@ -238,12 +246,15 @@ pub struct ActionIr {
     /// The event's attributes from `event_bindings`, in the declared
     /// event's parameter order; `None` when the schema gives none (then the
     /// event carries `caller` and every parameter).
-    pub event_attrs: Option<Vec<(String, Operand)>>,
+    pub event_attrs: Option<Vec<(String, EventSrc)>>,
     pub guard: String,
     /// The top-level `&&` conjuncts of the guard as written, desugared
     /// (`hasRole`, `getRoleAdmin`, role names); their text as written.
     pub clauses: Vec<Node>,
     pub clause_texts: Vec<String>,
+    /// Per clause, the OpenZeppelin custom error (`Schema.errors`) a false
+    /// clause reverts with, when the schema declares one for it.
+    pub clause_errors: Vec<Option<String>>,
     pub params: Vec<Param>,
     /// Inputs first, then outputs, each in schema order: the order the
     /// contract applies them.
@@ -287,6 +298,9 @@ pub struct Ir {
     pub types: Vec<StructIr>,
     /// Deployment parameters: `InstantiateMsg`'s fields.
     pub genesis: Vec<Param>,
+    /// The OpenZeppelin custom errors the schema declares (`Schema.errors`),
+    /// in schema order.
+    pub errors: Vec<String>,
 }
 
 impl Ir {
@@ -332,7 +346,6 @@ fn infer_by_name(name: &str) -> Scalar {
 }
 
 struct Typer<'a> {
-    schema: &'a Schema,
     states: &'a BTreeMap<String, StateIr>,
     types: &'a [StructIr],
     params: BTreeMap<String, Scalar>,
@@ -636,7 +649,22 @@ fn callback_source(call: &str, params: &BTreeMap<String, Scalar>) -> Result<Sour
     let after = &rest[at + 2..];
     let open = after.find('(').ok_or("hook call has no arguments")?;
     let name = after[..open].to_string();
-    let close = after.find(')').ok_or("hook call is not closed")?;
+    let mut depth = 0usize;
+    let mut close = None;
+    for (i, c) in after.char_indices().skip(open) {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close.ok_or("hook call is not closed")?;
     let args: Vec<&str> = after[open + 1..close].split(',').map(str::trim).collect();
     let (_, fields) = HOOKS
         .iter()
@@ -859,7 +887,6 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
     let mut actions = Vec::new();
     for a in &schema.actions {
         let mut t = Typer {
-            schema,
             states: &by_id,
             types: &types,
             params: BTreeMap::new(),
@@ -1149,13 +1176,32 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
                 for name in order {
                     let Some(src) = eb.get(&name) else { continue };
                     let op = match src.as_str() {
-                        "caller" => Operand::Caller,
-                        "address(0)" => Operand::Zero,
-                        p if t.params.contains_key(p) => Operand::Param(p.to_string()),
+                        "caller" => EventSrc::Op(Operand::Caller),
+                        "address(0)" => EventSrc::Op(Operand::Zero),
+                        p if t.params.contains_key(p) => EventSrc::Op(Operand::Param(p.to_string())),
                         p => {
-                            return Err(t.err(format!(
-                                "event {event}: {name} = {p}, which the transition does not bind"
-                            )))
+                            let bad = || {
+                                t.err(format!(
+                                    "event {event}: {name} = {p}, which the transition does not bind"
+                                ))
+                            };
+                            let e = guard::parse(p).map_err(|_| bad())?;
+                            let mut free = false;
+                            e.walk(&mut |n| {
+                                if let Node::Identifier(i) = n {
+                                    if i != "caller"
+                                        && !by_id.contains_key(i)
+                                        && !t.params.contains_key(i)
+                                    {
+                                        free = true;
+                                    }
+                                }
+                            });
+                            if free {
+                                return Err(bad());
+                            }
+                            let ty = t.ty(&e, None)?;
+                            EventSrc::Expr(e, ty)
                         }
                     };
                     out.push((name, op));
@@ -1164,6 +1210,12 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
             }
         };
         inputs.extend(outputs);
+        let errors: Vec<String> = schema.errors.iter().map(|e| e.id.clone()).collect();
+        let clause_errors = clauses
+            .iter()
+            .zip(&clause_texts)
+            .map(|(c, w)| clause_error(&errors, &a.id, c, w, &bindings))
+            .collect();
         actions.push(ActionIr {
             id: a.id.clone(),
             event,
@@ -1171,6 +1223,7 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
             guard: a.guard.clone(),
             clauses,
             clause_texts,
+            clause_errors,
             params,
             effects: inputs,
             access,
@@ -1186,5 +1239,114 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
         actions,
         types,
         genesis,
+        errors: schema.errors.iter().map(|e| e.id.clone()).collect(),
     })
+}
+
+/// The OpenZeppelin error a false guard clause reverts with: the declared
+/// error OZ's own code raises for the same check, when the schema declares
+/// it. A clause with no counterpart reverts with `GuardFailed`.
+///
+/// The family (`ERC20`, `ERC721`, `ERC1155`) picks among same-named errors
+/// in a composite: an action prefixed `token` is the ERC-1155 part, `vest`
+/// the ERC-721 (ERC-5725) part, and anything else uses the first family the
+/// schema declares the error for.
+pub fn clause_error(
+    errors: &[String],
+    action: &str,
+    clause: &Node,
+    written: &str,
+    bindings: &[BindingIr],
+) -> Option<String> {
+    let has = |e: &str| errors.iter().any(|x| x == e);
+    let family = |suffix: &str| -> Option<String> {
+        let prefer = if action.starts_with("token") {
+            Some("ERC1155")
+        } else if action.starts_with("vest") {
+            Some("ERC721")
+        } else if action.starts_with("vault") {
+            Some("ERC20")
+        } else {
+            None
+        };
+        if let Some(f) = prefer {
+            let e = format!("{f}{suffix}");
+            if has(&e) {
+                return Some(e);
+            }
+        }
+        errors.iter().find(|e| e.ends_with(suffix)).cloned()
+    };
+    let t = written;
+    let nonzero = |v: &str| t == format!("{v} != address(0)");
+    if nonzero("newOwner") && has("OwnableInvalidOwner") {
+        return Some("OwnableInvalidOwner".into());
+    }
+    if t == "callerConfirmation == caller" && has("AccessControlBadConfirmation") {
+        return Some("AccessControlBadConfirmation".into());
+    }
+    if nonzero("to") || nonzero("receiver") || nonzero("beneficiary") {
+        return family("InvalidReceiver");
+    }
+    if nonzero("from") || nonzero("account") {
+        return family("InvalidSender");
+    }
+    if nonzero("spender") {
+        return family("InvalidSpender");
+    }
+    if nonzero("operator") {
+        return family("InvalidOperator");
+    }
+    if t == "len(ids) == len(values)" {
+        return family("InvalidArrayLength");
+    }
+    if t.starts_with("owners[") && t.ends_with("] != address(0)")
+        || t.starts_with("vestOwners[") && t.ends_with("] != address(0)")
+    {
+        return family("NonexistentToken");
+    }
+    if (t.starts_with("owners[") || t.starts_with("vestOwners[")) && t.ends_with("] == from") {
+        return family("IncorrectOwner");
+    }
+    let approval = |who: &str| t.starts_with(&format!("{who} == caller ||")) || t.starts_with(&format!("caller == {who} ||"));
+    if approval("from") && t.contains("Approvals[tokenId] == caller") {
+        return family("InsufficientApproval");
+    }
+    if approval("owners[tokenId]") || approval("vestOwners[tokenId]") {
+        return family("InvalidApprover");
+    }
+    if approval("from") || approval("account") {
+        return family("MissingApprovalForAll");
+    }
+    if t.contains("allowances[from][caller] >= value") || t.contains("Allowances[from][caller] >= value") {
+        return family("InsufficientAllowance");
+    }
+    if t.contains("alances[") && t.ends_with(">= value") {
+        return family("InsufficientBalance");
+    }
+    if t == "assets <= maxWithdraw" {
+        return family("ExceededMaxWithdraw");
+    }
+    if t == "shares <= maxRedeem" {
+        return family("ExceededMaxRedeem");
+    }
+    if t == "now <= deadline" {
+        return family("ExpiredSignature");
+    }
+    if t == "signatureValid" {
+        return family("InvalidSigner");
+    }
+    if let Node::Identifier(n) = clause {
+        let _ = &t;
+        if let Some(b) = bindings.iter().find(|b| &b.name == n) {
+            if let Source::Callback { hook, .. } = &b.source {
+                return match hook.name.as_str() {
+                    "onTransferReceived" => family("TransferFailed").filter(|e| e.starts_with("ERC1363")),
+                    "onApprovalReceived" => family("ApproveFailed"),
+                    _ => family("InvalidReceiver"),
+                };
+            }
+        }
+    }
+    None
 }

@@ -4,15 +4,19 @@
 use cosmwasm_schema::{cw_serde, QueryResponses};
 use cosmwasm_std::Uint256;
 
-/// `admin` may fire the admin-only transitions; it defaults to the sender.
+/// The deployment's genesis parameters (the schema's `genesis`): `$name`
+/// in a state's initial value is this field.
 #[cw_serde]
-pub struct InstantiateMsg {
-    pub admin: Option<String>,
-}
+#[serde(deny_unknown_fields)]
+#[schemaifier(mute_warnings)]
+pub struct InstantiateMsg {}
 
 /// One variant per transition. An address is a bech32 string; the empty
-/// string is `address(0)`.
+/// string is `address(0)`. A field the transition does not take is
+/// refused (`deny_unknown_fields`), as pflow refuses an unknown binding.
 #[cw_serde]
+#[serde(deny_unknown_fields)]
+#[schemaifier(mute_warnings)]
 pub enum ExecuteMsg {
     /// Fires `safeTransferFrom`.
     ///
@@ -51,8 +55,6 @@ pub enum ExecuteMsg {
     },
     /// Fires `mint`.
     ///
-    /// Admin only.
-    ///
     /// Arcs:
     /// - `balances[tokenId][to] += amount`
     /// - `tokenSupply[tokenId] += amount`
@@ -78,7 +80,7 @@ pub enum ExecuteMsg {
 #[cw_serde]
 #[derive(QueryResponses)]
 pub enum QueryMsg {
-    /// The whole marking: every state's non-default entries.
+    /// The whole marking: every state's non-zero entries.
     #[returns(MarkingResponse)]
     Marking {},
     /// What this contract implements.
@@ -95,9 +97,10 @@ pub enum QueryMsg {
     TokenSupply { key0: Uint256 },
 }
 
-/// The marking, every value rendered as text: a `uint256` in decimal, an
-/// address as its string, a bool as `true`. Entries at their default value
-/// (0, `address(0)`, `false`) are absent.
+/// The marking, every value rendered as text: an integer in decimal, an
+/// address or a bytes32 as its string, a bool as `true`, a struct as its
+/// JSON. Entries at their zero value (0, `address(0)`, the zero bytes32,
+/// `false`, a struct of zeros) are absent.
 #[cw_serde]
 pub struct MarkingResponse {
     pub states: Vec<StateEntries>,
@@ -121,5 +124,4 @@ pub struct ModelResponse {
     pub name: String,
     pub version: String,
     pub cid: String,
-    pub admin: String,
 }

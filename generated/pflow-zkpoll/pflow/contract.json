@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-zkpoll",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_zkpoll",
+  "model": {
+    "cid": "cid:09d90b372c301db42fe05a038c511a3e821f91036a00b6b2a696a3cda120a807",
+    "name": "ZKPoll",
+    "version": "1.0.0"
+  },
+  "reply": false,
+  "wasm": "pflow_zkpoll.wasm"
+}

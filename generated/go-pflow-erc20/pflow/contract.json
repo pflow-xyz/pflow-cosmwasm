@@ -7,8 +7,6 @@
     "name": "ERC20Token",
     "version": "ERC-020:1.0.0"
   },
-  "privileged": [
-    "mint"
-  ],
+  "reply": false,
   "wasm": "pflow_go_pflow_erc20.wasm"
 }

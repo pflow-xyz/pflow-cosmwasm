@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-erc5192",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_erc5192",
+  "model": {
+    "cid": "cid:8be7ec4cbb82784f2e890762afaa415fc769ffb1c1cebbed5dfb243603c3edc9",
+    "name": "ERC5192",
+    "version": "1.0.0"
+  },
+  "reply": true,
+  "wasm": "pflow_erc5192.wasm"
+}

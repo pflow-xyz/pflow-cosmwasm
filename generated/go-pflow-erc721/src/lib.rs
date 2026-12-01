@@ -8,6 +8,7 @@
 pub mod contract;
 pub mod error;
 pub mod msg;
+pub mod pflow;
 pub mod state;
 
 /// The pflow model's name.
@@ -16,5 +17,3 @@ pub const MODEL_NAME: &str = "ERC721Token";
 pub const MODEL_VERSION: &str = "ERC-721:1.0.0";
 /// The pflow-tokenmodel CID of the schema this contract was generated from.
 pub const MODEL_CID: &str = "cid:9bb57036e24fa6c83a6d57f1c20f2061fce37801a1981d7d5c93d2f1cf519484";
-/// Transitions only the admin may fire.
-pub const PRIVILEGED: &[&str] = &["mint"];

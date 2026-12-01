@@ -8,6 +8,7 @@
 pub mod contract;
 pub mod error;
 pub mod msg;
+pub mod pflow;
 pub mod state;
 
 /// The pflow model's name.
@@ -16,5 +17,3 @@ pub const MODEL_NAME: &str = "tickets";
 pub const MODEL_VERSION: &str = "v1.0.0";
 /// The pflow-tokenmodel CID of the schema this contract was generated from.
 pub const MODEL_CID: &str = "cid:618aa695071ccc876de19e3c773992b9c569a1e63daf75495dc1830abde1311f";
-/// Transitions only the admin may fire.
-pub const PRIVILEGED: &[&str] = &[];

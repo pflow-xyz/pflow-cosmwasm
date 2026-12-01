@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use pflow_tokenmodel::{ArcType, Schema};
 
 use crate::guard::{self, Node};
-use crate::ir::{ActionIr, BindingIr, Effect, HookArg, Ir, Operand, Source, StateIr};
+use crate::ir::{ActionIr, BindingIr, Effect, EventSrc, HookArg, Ir, Operand, Source, StateIr};
 use crate::types::{Scalar, StateTy};
 use crate::{camel, snake, Error, File, Options};
 
@@ -55,7 +55,7 @@ fn is_default(ir: &Ir, v: &str, t: Scalar) -> String {
     match t {
         Scalar::Uint => format!("{v}.is_zero()"),
         Scalar::Addr => format!("{v}.is_empty()"),
-        Scalar::Bytes32 => format!("({v}.is_empty() || {v} == pflow::ZERO_BYTES32)"),
+        Scalar::Bytes32 => format!("{v}.is_empty() || {v} == pflow::ZERO_BYTES32"),
         Scalar::Bool => format!("!{v}"),
         Scalar::Struct(i) => format!("{v} == {}::default()", camel(&ir.types[i].name)),
         Scalar::Uints => format!("{v}.is_empty()"),
@@ -373,12 +373,7 @@ pub enum ContractError {{
         needed_role: String,
     }},
 
-    /// OpenZeppelin `AccessControl.renounceRole`: `callerConfirmation` is
-    /// not the sender (guard clause `clause`).
-    #[error("[pflow:guard_false at={{action}} clause={{clause}}] AccessControlBadConfirmation()")]
-    AccessControlBadConfirmation {{ action: String, clause: u32 }},
-
-    /// Guard clause `clause` (0-based, in `&&` order) is false.
+{declared}    /// Guard clause `clause` (0-based, in `&&` order) is false.
     #[error("[pflow:guard_false at={{action}} clause={{clause}}] {{expr}}")]
     GuardFailed {{
         action: String,
@@ -399,8 +394,56 @@ pub enum ContractError {{
     Overflow {{ state: String }},
 }}
 "#,
-        header = header(ir)
+        header = header(ir),
+        declared = declared_errors(ir),
     )
+}
+
+/// The ContractError variants for the OpenZeppelin errors the schema
+/// declares (`Schema.errors`), raised by the guard clause each stands for.
+fn declared_errors(ir: &Ir) -> String {
+    let mut out = String::new();
+    for e in &ir.errors {
+        if ACCESS_ERRORS.contains(&e.as_str()) {
+            continue;
+        }
+        let used: Vec<String> = ir
+            .actions
+            .iter()
+            .flat_map(|a| {
+                a.clause_errors
+                    .iter()
+                    .zip(&a.clause_texts)
+                    .filter(|(x, _)| x.as_deref() == Some(e.as_str()))
+                    .map(|(_, t)| format!("`{}: {t}`", a.id))
+            })
+            .collect();
+        let doc = if used.is_empty() {
+            "declared by the schema; no guard clause raises it here".to_string()
+        } else {
+            format!("raised by {}", used.join(", "))
+        };
+        let _ = write!(
+            out,
+            "    /// OpenZeppelin `{e}`: {doc}.\n    #[error(\"[pflow:guard_false at={{action}} clause={{clause}}] {e}: {{expr}}\")]\n    {e} {{\n        action: String,\n        clause: u32,\n        expr: String,\n    }},\n\n"
+        );
+    }
+    out
+}
+
+/// Raised by the access modifiers, not by a clause.
+const ACCESS_ERRORS: &[&str] = &["OwnableUnauthorizedAccount", "AccessControlUnauthorizedAccount"];
+
+/// The error a false clause `i` of `a` reverts with.
+fn clause_fail(a: &ActionIr, i: usize) -> String {
+    match &a.clause_errors[i] {
+        Some(e) => format!(
+            "ContractError::{e} {{ action: {}.into(), clause: {i}, expr: {}.into() }}",
+            q(&a.id),
+            q(&a.clause_texts[i])
+        ),
+        None => format!("guard_failed({}, {i}, {})", q(&a.id), q(&a.clause_texts[i])),
+    }
 }
 
 /// The runtime every generated contract carries: pflow's integers and
@@ -881,7 +924,7 @@ fn msg_rs(ir: &Ir) -> String {
     for t in &ir.types {
         let _ = write!(
             structs,
-            "\n/// The struct `{}`; a missing field is its zero.\n#[cw_serde]\n#[derive(Default)]\n#[serde(default, deny_unknown_fields)]\npub struct {} {{\n",
+            "\n/// The struct `{}`; a missing field is its zero.\n#[cw_serde]\n#[derive(Default)]\n#[serde(default, deny_unknown_fields)]\n#[schemaifier(mute_warnings)]\npub struct {} {{\n",
             t.name,
             camel(&t.name)
         );
@@ -1016,6 +1059,7 @@ pub enum ReceiverMsg {{
 /// in a state's initial value is this field.
 #[cw_serde]
 #[serde(deny_unknown_fields)]
+#[schemaifier(mute_warnings)]
 pub struct InstantiateMsg {{
 {inst}}}
 {structs}
@@ -1024,6 +1068,7 @@ pub struct InstantiateMsg {{
 /// refused (`deny_unknown_fields`), as pflow refuses an unknown binding.
 #[cw_serde]
 #[serde(deny_unknown_fields)]
+#[schemaifier(mute_warnings)]
 pub enum ExecuteMsg {{
 {exec}}}
 {receiver}
@@ -1095,6 +1140,11 @@ fn guard_reads(ir: &Ir) -> BTreeSet<String> {
         }
         if let crate::ir::Access::Role(r, _) = &a.access {
             visit(r);
+        }
+        for (_, o) in a.event_attrs.iter().flatten() {
+            if let EventSrc::Expr(e, _) = o {
+                visit(e);
+            }
         }
     }
     out
@@ -1269,7 +1319,7 @@ pub fn uint_key(k: &[u8]) -> StdResult<Uint256> {
         ),
         imports("cw_storage_plus", &["Item", "Map"], &b),
         imports("crate::msg", &struct_refs, &b),
-        if uses(&b, "pflow") {
+        if b.contains("pflow::") {
             if uses(&b, "G") {
                 "use crate::pflow::{self, G};\n"
             } else {
@@ -1447,7 +1497,7 @@ fn attr_value(ir: &Ir, a: &ActionIr, o: &Operand) -> String {
     }
 }
 
-fn action_fn(ir: &Ir, schema_errors: &BTreeSet<String>, a: &ActionIr) -> String {
+fn action_fn(ir: &Ir, a: &ActionIr) -> String {
     let mut b = String::new();
     let f = fname(&a.id);
     let extra = extra_fields(a);
@@ -1625,14 +1675,7 @@ fn action_fn(ir: &Ir, schema_errors: &BTreeSet<String>, a: &ActionIr) -> String 
             } else {
                 ""
             };
-            let _ = write!(
-                b,
-                "\n    // Access: onlyRole({written}).\n{st}    let needed_role = match pflow::clause({rx}.map(|_| true).and(Ok(true)))? {{\n        _ => {rx2},\n    }};\n",
-                rx2 = "unreachable!()",
-            );
-            // Rewritten below without the placeholder.
-            let start = b.rfind("    let needed_role = ").expect("just written");
-            b.truncate(start);
+            let _ = write!(b, "\n    // Access: onlyRole({written}).\n{st}");
             let _ = write!(
                 b,
                 "    let needed_role: String = match {rx} {{\n        Ok(r) => r,\n        Err(pflow::Gx::Eval(detail)) => {{\n            return Err(ContractError::GuardError {{ action: {qa}.into(), detail }})\n        }}\n        Err(pflow::Gx::Std(e)) => return Err(e.into()),\n    }};\n    if !load_roles(deps.storage, &needed_role, &caller)? {{\n        return Err(ContractError::AccessControlUnauthorizedAccount {{\n            action: {qa}.into(),\n            account: caller,\n            needed_role,\n        }});\n    }}\n",
@@ -1743,16 +1786,7 @@ fn action_fn(ir: &Ir, schema_errors: &BTreeSet<String>, a: &ActionIr) -> String 
         for (i, c) in a.clauses.iter().enumerate() {
             let text = &a.clause_texts[i];
             let _ = writeln!(checks, "    // {i}: {text}");
-            let fail = if text == "callerConfirmation == caller"
-                && schema_errors.contains("AccessControlBadConfirmation")
-            {
-                format!(
-                    "ContractError::AccessControlBadConfirmation {{ action: {}.into(), clause: {i} }}",
-                    q(&a.id)
-                )
-            } else {
-                format!("guard_failed({}, {i}, {})", q(&a.id), q(text))
-            };
+            let fail = clause_fail(a, i);
             if matches!(callback, Some((_, k)) if k == i) {
                 // The callback clause: known now unless the receiver is a
                 // contract, whose answer settles it in `reply`.
@@ -1782,6 +1816,25 @@ fn action_fn(ir: &Ir, schema_errors: &BTreeSet<String>, a: &ActionIr) -> String 
             let _ = write!(
                 b,
                 "    if let Some(detail) = guard_error {{\n        return Err(ContractError::GuardError {{ action: {}.into(), detail }});\n    }}\n",
+                q(&a.id)
+            );
+        }
+    }
+
+    // Event attributes read from the input marking.
+    for (name, o) in a.event_attrs.iter().flatten() {
+        if let EventSrc::Expr(e, _) = o {
+            let x = gx.x(e);
+            let st = if st_needed(&x) && !b.contains("let st: &dyn Storage") {
+                "    let st: &dyn Storage = deps.storage;\n"
+            } else {
+                ""
+            };
+            let _ = write!(
+                b,
+                "\n    // Event attribute `{name}`: {}, before the effect.\n{st}    let ev_{} = match {x} {{\n        Ok(v) => v,\n        Err(pflow::Gx::Eval(detail)) => {{\n            return Err(ContractError::GuardError {{ action: {}.into(), detail }})\n        }}\n        Err(pflow::Gx::Std(e)) => return Err(e.into()),\n    }};\n",
+                guard::text(e),
+                snake(name),
                 q(&a.id)
             );
         }
@@ -1891,12 +1944,12 @@ fn action_fn(ir: &Ir, schema_errors: &BTreeSet<String>, a: &ActionIr) -> String 
     match &a.event_attrs {
         Some(list) => {
             for (name, o) in list {
-                let _ = write!(
-                    attrs,
-                    "\n                .add_attribute({}, {})",
-                    q(name),
-                    attr_value(ir, a, o)
-                );
+                let v = match o {
+                    EventSrc::Op(o) => attr_value(ir, a, o),
+                    EventSrc::Expr(_, Scalar::Addr | Scalar::Bytes32) => format!("ev_{}", snake(name)),
+                    EventSrc::Expr(..) => format!("ev_{}.to_string()", snake(name)),
+                };
+                let _ = write!(attrs, "\n                .add_attribute({}, {v})", q(name));
             }
         }
         None => {
@@ -1981,7 +2034,13 @@ fn action_fn(ir: &Ir, schema_errors: &BTreeSet<String>, a: &ActionIr) -> String 
             );
         }
     }
-    b
+    let decl = "    let caller = info.sender.to_string();\n";
+    let (head, rest) = b.split_once(decl).expect("caller declared");
+    if uses(rest, "caller") {
+        b
+    } else {
+        format!("{head}{rest}").replacen("info: MessageInfo", "_info: MessageInfo", 1)
+    }
 }
 
 /// Writes the statements that store a state's initial value, `$param`s
@@ -2195,18 +2254,32 @@ pub fn reply(deps: DepsMut, _env: Env, msg: Reply) -> Result<Response, ContractE
         _ => false,
     };
     if !accepted {
-        return Err(guard_failed(&p.action, p.clause, &p.expr));
+        return Err(refused(&p.action));
     }
     Ok(Response::new())
 }
 "#,
+        );
+        let mut arms = String::new();
+        for a in &ir.actions {
+            if let Some((_, k)) = a.callback() {
+                let _ = writeln!(arms, "        {} => {},", q(&a.id), clause_fail(a, k));
+            }
+        }
+        let _ = write!(
+            b,
+            "\n/// The error a transition reverts with when its receiver refuses: its\n/// callback clause is false.\nfn refused(action: &str) -> ContractError {{\n    match action {{\n{arms}        _ => unreachable!(\"no callback in {{action}}\"),\n    }}\n}}\n"
         );
         let _ = writeln!(
             b,
             "\n/// The reply id of a receiver callback.\nconst REPLY_CALLBACK: u64 = {REPLY_CALLBACK};"
         );
     }
-    if ir.actions.iter().any(|a| !a.clauses.is_empty()) {
+    if ir
+        .actions
+        .iter()
+        .any(|a| a.clause_errors.iter().any(Option::is_none))
+    {
         b.push_str(
             r#"
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
@@ -2219,10 +2292,8 @@ fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
 "#,
         );
     }
-    let schema_errors: BTreeSet<String> = BTreeSet::new();
-    let _ = schema_errors;
     for a in &ir.actions {
-        b.push_str(&action_fn(ir, &ir_errors(ir), a));
+        b.push_str(&action_fn(ir, a));
     }
 
     // Queries.
@@ -2352,7 +2423,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     let state_refs: Vec<&str> = state_names.iter().map(|s| s.as_str()).collect();
     let mut crate_uses = String::new();
     for m in ["permit", "verifier"] {
-        if uses(&b, m) {
+        if b.contains(&format!("{m}::valid(")) {
             let _ = writeln!(crate_uses, "use crate::{m};");
         }
     }
@@ -2366,11 +2437,6 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         imports("crate", &["MODEL_CID", "MODEL_NAME", "MODEL_VERSION"], &b),
         b
     ))
-}
-
-/// The OpenZeppelin errors the schema declares.
-fn ir_errors(ir: &Ir) -> BTreeSet<String> {
-    ir.errors.iter().cloned().collect()
 }
 
 fn parity_rs(ir: &Ir, lib: &str, n: &Needs) -> String {

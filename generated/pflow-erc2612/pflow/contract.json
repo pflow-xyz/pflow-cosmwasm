@@ -1,0 +1,12 @@
+{
+  "crate": "pflow-erc2612",
+  "generator": "pflow-cosmwasm 0.1.0",
+  "lib": "pflow_erc2612",
+  "model": {
+    "cid": "cid:361e2540c6aff42800e54a95c7d85c6b25043b5c9d74f6082597f67553cb5b55",
+    "name": "ERC2612",
+    "version": "1.0.0"
+  },
+  "reply": false,
+  "wasm": "pflow_erc2612.wasm"
+}

@@ -4,20 +4,18 @@
 use cosmwasm_std::{StdResult, Storage, Uint256};
 use cw_storage_plus::Item;
 
-/// Who may fire the admin-only transitions.
-pub const ADMIN: Item<String> = Item::new("pflow:admin");
 /// Events emitted so far; each event carries its number as `seq`.
 pub const SEQ: Item<u64> = Item::new("pflow:seq");
 
 /// `ready` (token place).
 pub const READY: Item<Uint256> = Item::new("ready");
 
-/// Reads `ready`; an absent entry is the default.
+/// Reads `ready`; an absent entry is the zero value.
 pub fn load_ready(storage: &dyn Storage) -> StdResult<Uint256> {
     Ok(READY.may_load(storage)?.unwrap_or_default())
 }
 
-/// Writes `ready`; the default value removes the entry.
+/// Writes `ready`; the zero value removes the entry.
 pub fn store_ready(storage: &mut dyn Storage, v: Uint256) -> StdResult<()> {
     if v.is_zero() {
         READY.remove(storage);
@@ -30,12 +28,12 @@ pub fn store_ready(storage: &mut dyn Storage, v: Uint256) -> StdResult<()> {
 /// `done` (token place).
 pub const DONE: Item<Uint256> = Item::new("done");
 
-/// Reads `done`; an absent entry is the default.
+/// Reads `done`; an absent entry is the zero value.
 pub fn load_done(storage: &dyn Storage) -> StdResult<Uint256> {
     Ok(DONE.may_load(storage)?.unwrap_or_default())
 }
 
-/// Writes `done`; the default value removes the entry.
+/// Writes `done`; the zero value removes the entry.
 pub fn store_done(storage: &mut dyn Storage, v: Uint256) -> StdResult<()> {
     if v.is_zero() {
         DONE.remove(storage);
@@ -48,12 +46,12 @@ pub fn store_done(storage: &mut dyn Storage, v: Uint256) -> StdResult<()> {
 /// `lock` (token place).
 pub const LOCK: Item<Uint256> = Item::new("lock");
 
-/// Reads `lock`; an absent entry is the default.
+/// Reads `lock`; an absent entry is the zero value.
 pub fn load_lock(storage: &dyn Storage) -> StdResult<Uint256> {
     Ok(LOCK.may_load(storage)?.unwrap_or_default())
 }
 
-/// Writes `lock`; the default value removes the entry.
+/// Writes `lock`; the zero value removes the entry.
 pub fn store_lock(storage: &mut dyn Storage, v: Uint256) -> StdResult<()> {
     if v.is_zero() {
         LOCK.remove(storage);
@@ -66,12 +64,12 @@ pub fn store_lock(storage: &mut dyn Storage, v: Uint256) -> StdResult<()> {
 /// `permit` (token place).
 pub const PERMIT: Item<Uint256> = Item::new("permit");
 
-/// Reads `permit`; an absent entry is the default.
+/// Reads `permit`; an absent entry is the zero value.
 pub fn load_permit(storage: &dyn Storage) -> StdResult<Uint256> {
     Ok(PERMIT.may_load(storage)?.unwrap_or_default())
 }
 
-/// Writes `permit`; the default value removes the entry.
+/// Writes `permit`; the zero value removes the entry.
 pub fn store_permit(storage: &mut dyn Storage, v: Uint256) -> StdResult<()> {
     if v.is_zero() {
         PERMIT.remove(storage);

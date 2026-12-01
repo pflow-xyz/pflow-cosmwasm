@@ -63,8 +63,9 @@ check-generated: gen-into-regen
 gen-into-regen:
 	@$(CARGO) build --quiet --locked --bin pflow-cosmwasm
 	@rm -rf target/regen
+	@target/debug/pflow-cosmwasm standards target/regen 2>/dev/null
 	@for e in $(EXAMPLES); do \
-	  target/debug/pflow-cosmwasm generate examples/$$e.json target/regen/$$e || exit 1; \
+	  target/debug/pflow-cosmwasm generate examples/$$e.json target/regen/$$e 2>/dev/null || exit 1; \
 	done
 
 clean:
