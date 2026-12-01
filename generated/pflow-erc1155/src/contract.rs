@@ -570,7 +570,7 @@ pub fn execute_safe_transfer_from(
             receiver: to.clone(),
             hook: "onERC1155Received".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -579,8 +579,8 @@ pub fn execute_safe_transfer_from(
             msg: to_json_binary(&ReceiverMsg::OnErc1155Received {
                 operator: caller.clone(),
                 from: from.clone(),
-                id: id,
-                value: value,
+                id,
+                value,
                 data: Binary::default(),
             })?,
             funds: vec![],
@@ -775,7 +775,7 @@ pub fn execute_safe_batch_transfer_from(
             receiver: to.clone(),
             hook: "onERC1155BatchReceived".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -986,7 +986,7 @@ pub fn execute_mint(
             receiver: to.clone(),
             hook: "onERC1155Received".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -995,8 +995,8 @@ pub fn execute_mint(
             msg: to_json_binary(&ReceiverMsg::OnErc1155Received {
                 operator: caller.clone(),
                 from: String::new(),
-                id: id,
-                value: value,
+                id,
+                value,
                 data: Binary::default(),
             })?,
             funds: vec![],
@@ -1179,7 +1179,7 @@ pub fn execute_mint_batch(
             receiver: to.clone(),
             hook: "onERC1155BatchReceived".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(

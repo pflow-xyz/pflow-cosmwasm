@@ -103,7 +103,10 @@ pub fn generate(schema: &Schema, opts: &Options) -> Result<Vec<File>, Error> {
 pub fn standard_dir(id: &str) -> String {
     format!(
         "pflow-{}",
-        id.split_once('/').map(|(_, n)| n).unwrap_or(id).to_ascii_lowercase()
+        id.split_once('/')
+            .map(|(_, n)| n)
+            .unwrap_or(id)
+            .to_ascii_lowercase()
     )
 }
 

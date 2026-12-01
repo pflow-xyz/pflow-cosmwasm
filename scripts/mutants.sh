@@ -8,12 +8,15 @@ cd "$(dirname "$0")/.."
 
 # crate | test | file | perl substitution | what it breaks
 MUTANTS=(
-  "pflow-bitwrap-erc20|parity|generated/bitwrap-erc20/src/contract.rs|s/load_balances\(st, &from\)\? >= amount/load_balances(st, &from)? > amount/|guard off by one (>= read as >)"
-  "pflow-bitwrap-erc20|parity|generated/bitwrap-erc20/src/contract.rs|s/if caller != ADMIN\.load/if false && caller != ADMIN.load/|admin-only mint opened to anyone"
-  "pflow-bitwrap-erc721|parity|generated/bitwrap-erc721/src/contract.rs|s/store_approved\(deps\.storage, token_id, String::new\(\)\)\?;//|approval not cleared by transferFrom (an input arc dropped)"
-  "pflow-tickets|parity|generated/tickets/src/contract.rs|s/load_paused\(deps\.storage\)\? >= Uint256::from\(1u128\)/load_paused(deps.storage)? > Uint256::from(1u128)/|inhibitor arc misread"
-  "pflow-cosmwasm-conformance|conformance|generated/go-pflow-erc20/src/contract.rs|s/load_balances\(st, &from\)\? >= amount/load_balances(st, &from)? > amount/|transfer guard off by one, against the conformance vectors"
+  "pflow-erc20|parity|generated/pflow-erc20/src/contract.rs|s/\/\/ 2: balances\[caller\] >= value\n    match pflow::clause\(pflow::ge\(/\/\/ 2: balances[caller] >= value\n    match pflow::clause(pflow::gt(/|ERC-20 transfer's balance clause off by one (>= read as >)"
+  "pflow-ownable|parity|generated/pflow-ownable/src/contract.rs|s/if caller != load_owner\(deps\.storage\)\? \{/if false \&\& caller != load_owner(deps.storage)? {/|onlyOwner opened to anyone"
+  "pflow-erc721|parity|generated/pflow-erc721/src/contract.rs|s/map_or\(2, /map_or(3, /|a false clause reverts with the next clause's OpenZeppelin error"
+  "pflow-erc721|parity|generated/pflow-erc721/src/contract.rs|s/if !accepted \{/if accepted {/|a receiver's answer read backwards in reply"
+  "pflow-accesscontrolenumerable|parity|generated/pflow-accesscontrolenumerable/src/contract.rs|s/store_role_member_positions\(deps\.storage, &role, &moved, v\)\?;//|swap-and-pop forgets the moved member's position"
+  "pflow-erc2612|parity|generated/pflow-erc2612/src/permit.rs|s/keccak\(&\[b\"1\"\]\)/keccak(\&[b\"2\"])/|the permit digest's domain version changed"
+  "pflow-cosmwasm-conformance|conformance|generated/go-pflow-erc20/src/contract.rs|s/\/\/ 1: balances\[from\] >= amount\n    match pflow::clause\(pflow::ge\(/\/\/ 1: balances[from] >= amount\n    match pflow::clause(pflow::gt(/|transfer guard off by one, against the conformance vectors"
   "pflow-cosmwasm-conformance|conformance|generated/cel-gate/src/contract.rs|s/load_lock\(deps\.storage\)\? >= Uint256::from\(1u128\)/load_lock(deps.storage)? > Uint256::from(1u128)/|inhibitor arc misread, against the conformance vectors"
+  "pflow-cosmwasm-conformance|conformance|generated/pflow-erc4626/src/contract.rs|s/map_or\(1, /map_or(2, /|ERC-4626's first clause names the wrong error, against the conformance vectors"
 )
 
 failed=0

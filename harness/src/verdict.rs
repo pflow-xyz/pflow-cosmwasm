@@ -107,9 +107,9 @@ pub fn agrees(r: &Refusal, kind: &str, at: &str) -> bool {
 pub fn unsendable(msg: &serde_json::Value, text: &str) -> bool {
     fn negative(v: &serde_json::Value) -> bool {
         match v {
-            serde_json::Value::String(s) => {
-                s.strip_prefix('-').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-            }
+            serde_json::Value::String(s) => s
+                .strip_prefix('-')
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())),
             serde_json::Value::Array(a) => a.iter().any(negative),
             serde_json::Value::Object(o) => o.values().any(negative),
             _ => false,

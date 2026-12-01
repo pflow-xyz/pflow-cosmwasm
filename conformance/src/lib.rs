@@ -28,8 +28,7 @@ use serde_json::{json, Value};
 /// bytes as go-pflow's `cel/testdata`.
 pub const VECTORS: &str = include_str!("../testdata/conformance.json");
 /// The digest pflow-rs and go-pflow pin.
-pub const VECTORS_SHA256: &str =
-    "fc1d22bcbb51fc06a595ab0e7a4ae7cfcfad1f91cab136bed9242dbab7d01418";
+pub const VECTORS_SHA256: &str = "fc1d22bcbb51fc06a595ab0e7a4ae7cfcfad1f91cab136bed9242dbab7d01418";
 /// The vectors not checked as agreeing, each with its reason.
 pub const SKIP: &str = include_str!("../skip.json");
 /// The realizations manifest, relative to the repository root.
@@ -67,7 +66,9 @@ pub enum Route {
 }
 
 fn committed_schema(dir: &str) -> Option<Schema> {
-    let text = std::fs::read_to_string(root().join("generated").join(dir).join("pflow/schema.json")).ok()?;
+    let text =
+        std::fs::read_to_string(root().join("generated").join(dir).join("pflow/schema.json"))
+            .ok()?;
     serde_json::from_str(&text).ok()
 }
 
@@ -148,10 +149,13 @@ fn realizations(s: &Standard, ir: &Ir, lib: &str, dir: &str) -> Vec<Value> {
                 Some(a.guard.clone()),
             ));
         }
-        let rules: BTreeSet<usize> = pflow_tokenmodel::acl::clause_rules(&s.schema, s.schema.action_by_id(&a.id).expect("action"))
-            .into_iter()
-            .map(|r| r.index)
-            .collect();
+        let rules: BTreeSet<usize> = pflow_tokenmodel::acl::clause_rules(
+            &s.schema,
+            s.schema.action_by_id(&a.id).expect("action"),
+        )
+        .into_iter()
+        .map(|r| r.index)
+        .collect();
         for (i, text) in a.clause_texts.iter().enumerate() {
             let n = i + 1;
             let local = format!("{}/{n}", a.id);
@@ -164,7 +168,12 @@ fn realizations(s: &Standard, ir: &Ir, lib: &str, dir: &str) -> Vec<Value> {
                 elements.push(el(net, "acl", &local));
             }
             for e in elements {
-                rs.push(row(e.clone(), "cosmwasm.check", exec.clone(), Some(text.clone())));
+                rs.push(row(
+                    e.clone(),
+                    "cosmwasm.check",
+                    exec.clone(),
+                    Some(text.clone()),
+                ));
                 rs.push(row(
                     e,
                     "cosmwasm.error",
@@ -175,14 +184,27 @@ fn realizations(s: &Standard, ir: &Ir, lib: &str, dir: &str) -> Vec<Value> {
         }
         let modifier = match &a.access {
             Access::Anyone => None,
-            Access::Owner => Some(("onlyOwner", "onlyOwner".to_string(), "OwnableUnauthorizedAccount")),
-            Access::Role(_, w) => Some(("onlyRole", format!("onlyRole({w})"), "AccessControlUnauthorizedAccount")),
+            Access::Owner => Some((
+                "onlyOwner",
+                "onlyOwner".to_string(),
+                "OwnableUnauthorizedAccount",
+            )),
+            Access::Role(_, w) => Some((
+                "onlyRole",
+                format!("onlyRole({w})"),
+                "AccessControlUnauthorizedAccount",
+            )),
         };
         if let Some((m, text, oz)) = modifier {
             let e = el(net, "acl", &format!("{}/{m}", a.id));
             let err = if ir.declares(oz) { oz } else { "Unauthorized" };
             rs.push(row(e.clone(), "cosmwasm.check", exec.clone(), Some(text)));
-            rs.push(row(e, "cosmwasm.error", format!("{lib}::error::ContractError::{err}"), None));
+            rs.push(row(
+                e,
+                "cosmwasm.error",
+                format!("{lib}::error::ContractError::{err}"),
+                None,
+            ));
         }
         rs.push(row(
             el(net, "event", &a.event),
@@ -271,7 +293,11 @@ fn net_entry(s: &Standard, runs: &[Run], suite: &str) -> Value {
     ];
     if ir.actions.iter().any(|a| a.callback().is_some()) {
         extras.push(extra("cosmwasm.error", "error::ContractError::Refused", "settled in reply: the receiver refused (the callback clause's error), or it accepted and an arc had failed"));
-        extras.push(extra("cosmwasm.state_item", "state::PENDING", "a receiver callback in flight, settled by reply"));
+        extras.push(extra(
+            "cosmwasm.state_item",
+            "state::PENDING",
+            "a receiver callback in flight, settled by reply",
+        ));
     }
     for m in &ir.meta {
         extras.push(extra(
@@ -345,7 +371,11 @@ pub fn parity_table(cosmwasm: &Value) -> String {
     let sol: Value = serde_json::from_str(&all[1].1).expect("solidity.json");
     let cel: Value = serde_json::from_str(&all[2].1).expect("cel.json");
     let net = |m: &Value, id: &str| -> Option<Value> {
-        m["nets"].as_array()?.iter().find(|n| n["net"] == id).cloned()
+        m["nets"]
+            .as_array()?
+            .iter()
+            .find(|n| n["net"] == id)
+            .cloned()
     };
     let transitions = |n: &Value, kind: &str| -> usize {
         n["realizations"]
@@ -354,7 +384,9 @@ pub fn parity_table(cosmwasm: &Value) -> String {
                 rs.iter()
                     .filter(|r| {
                         r["artifact_kind"] == kind
-                            && r["element"].as_str().is_some_and(|e| e.contains("#transition:"))
+                            && r["element"]
+                                .as_str()
+                                .is_some_and(|e| e.contains("#transition:"))
                     })
                     .map(|r| r["element"].as_str().unwrap().to_string())
                     .collect::<BTreeSet<_>>()
@@ -394,7 +426,12 @@ pub fn parity_table(cosmwasm: &Value) -> String {
             i + 1,
             st.id,
             cell(net(&sol, &st.id), "solidity.function", "agree", total),
-            cell(net(cosmwasm, &st.id), "cosmwasm.execute_msg", "agree", total),
+            cell(
+                net(cosmwasm, &st.id),
+                "cosmwasm.execute_msg",
+                "agree",
+                total
+            ),
             cell(net(&cel, &st.id), "cel.firing", "pass", total),
         ));
     }

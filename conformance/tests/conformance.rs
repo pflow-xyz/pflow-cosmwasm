@@ -33,14 +33,12 @@ use sha2::{Digest, Sha256};
 macro_rules! code {
     ($krate:ident) => {
         (|| -> Box<dyn Contract<Empty>> {
-            Box::new(
-                ContractWrapper::new(
-                    $krate::contract::execute,
-                    $krate::contract::instantiate,
-                    $krate::contract::query,
-                ),
-            )
-        }) as fn() -> Box<dyn Contract<Empty>>
+            Box::new(ContractWrapper::new(
+                $krate::contract::execute,
+                $krate::contract::instantiate,
+                $krate::contract::query,
+            ))
+        }) as Code
     };
     ($krate:ident, reply) => {
         (|| -> Box<dyn Contract<Empty>> {
@@ -52,16 +50,22 @@ macro_rules! code {
                 )
                 .with_reply($krate::contract::reply),
             )
-        }) as fn() -> Box<dyn Contract<Empty>>
+        }) as Code
     };
 }
 
+/// A contract's code for cw-multi-test.
+type Code = fn() -> Box<dyn Contract<Empty>>;
+
 /// Every committed contract, by its `generated/` directory.
-fn contracts() -> BTreeMap<&'static str, fn() -> Box<dyn Contract<Empty>>> {
+fn contracts() -> BTreeMap<&'static str, Code> {
     BTreeMap::from([
         ("pflow-ownable", code!(pflow_ownable)),
         ("pflow-accesscontrol", code!(pflow_accesscontrol)),
-        ("pflow-accesscontrolenumerable", code!(pflow_accesscontrolenumerable)),
+        (
+            "pflow-accesscontrolenumerable",
+            code!(pflow_accesscontrolenumerable),
+        ),
         ("pflow-erc20", code!(pflow_erc20)),
         ("pflow-erc721", code!(pflow_erc721, reply)),
         ("pflow-erc1155", code!(pflow_erc1155, reply)),
@@ -109,7 +113,10 @@ fn hold(path: &str, text: &str) {
 #[test]
 fn every_vector() {
     let digest = format!("{:x}", Sha256::digest(VECTORS.as_bytes()));
-    assert_eq!(digest, VECTORS_SHA256, "testdata/conformance.json is not v3");
+    assert_eq!(
+        digest, VECTORS_SHA256,
+        "testdata/conformance.json is not v3"
+    );
     let doc = vectors();
     let suite = runner::suite(&doc);
     let skip = skip();
@@ -132,7 +139,9 @@ fn every_vector() {
                 continue;
             }
             Route::Missing => {
-                failures.push(format!("{net}: the generator compiles it, and no committed contract is it"));
+                failures.push(format!(
+                    "{net}: the generator compiles it, and no committed contract is it"
+                ));
                 continue;
             }
         };
@@ -160,13 +169,20 @@ fn every_vector() {
     for (net, e) in &refused {
         match listed_nets.get(net) {
             Some(x) if x["error"].as_str() == Some(e.as_str()) => {}
-            Some(x) => failures.push(format!("{net}: refused with {e:?}, skip.json says {:?}", x["error"])),
-            None => failures.push(format!("{net}: refused ({e}), and skip.json does not list it")),
+            Some(x) => failures.push(format!(
+                "{net}: refused with {e:?}, skip.json says {:?}",
+                x["error"]
+            )),
+            None => failures.push(format!(
+                "{net}: refused ({e}), and skip.json does not list it"
+            )),
         }
     }
     for net in listed_nets.keys() {
         if !refused.contains_key(net) {
-            failures.push(format!("{net}: skip.json lists it as refused, and it compiles: drop the entry"));
+            failures.push(format!(
+                "{net}: skip.json lists it as refused, and it compiles: drop the entry"
+            ));
         }
     }
     let listed: BTreeMap<String, Value> = skip["vectors"]
@@ -184,8 +200,13 @@ fn every_vector() {
         match (kind, listed.get(&r.name)) {
             (None, None) => {}
             (Some(k), Some(x)) if x["kind"] == k => {}
-            (Some(k), Some(x)) => failures.push(format!("{}: {k}, skip.json says {}", r.name, x["kind"])),
-            (Some(k), None) => failures.push(format!("{}: {k} ({:?}), and skip.json does not list it", r.name, r.class)),
+            (Some(k), Some(x)) => {
+                failures.push(format!("{}: {k}, skip.json says {}", r.name, x["kind"]))
+            }
+            (Some(k), None) => failures.push(format!(
+                "{}: {k} ({:?}), and skip.json does not list it",
+                r.name, r.class
+            )),
             (None, Some(_)) if matches!(r.class, Class::Agree) => {
                 failures.push(format!("{}: agrees now: drop its skip.json entry", r.name))
             }
@@ -208,7 +229,12 @@ fn every_vector() {
         runs.len(),
         doc["firings"].as_array().unwrap().len() - runs.len()
     );
-    assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 
     // The manifest and the README's table, from these verdicts.
     let text = manifest_text(&runs, &suite);

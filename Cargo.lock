@@ -2285,6 +2285,8 @@ dependencies = [
  "cosmwasm-std",
  "cosmwasm-vm",
  "pflow-cosmwasm",
+ "pflow-cosmwasm-conformance",
+ "pflow-cosmwasm-harness",
  "serde_json",
 ]
 

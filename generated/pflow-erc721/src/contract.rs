@@ -731,7 +731,7 @@ pub fn execute_safe_transfer_from(
             receiver: to.clone(),
             hook: "onERC721Received".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -740,7 +740,7 @@ pub fn execute_safe_transfer_from(
             msg: to_json_binary(&ReceiverMsg::OnErc721Received {
                 operator: caller.clone(),
                 from: from.clone(),
-                token_id: token_id,
+                token_id,
                 data: Binary::default(),
             })?,
             funds: vec![],
@@ -1060,7 +1060,7 @@ pub fn execute_safe_mint(
             receiver: to.clone(),
             hook: "onERC721Received".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -1069,7 +1069,7 @@ pub fn execute_safe_mint(
             msg: to_json_binary(&ReceiverMsg::OnErc721Received {
                 operator: caller.clone(),
                 from: String::new(),
-                token_id: token_id,
+                token_id,
                 data: Binary::default(),
             })?,
             funds: vec![],

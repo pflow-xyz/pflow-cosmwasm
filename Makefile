@@ -4,12 +4,15 @@
 #   fmt             rustfmt --check over the workspace (generator and generated contracts)
 #   check-generated regenerate every example into target/regen/ and diff against generated/
 #   clippy          clippy -D warnings, all targets
-#   test            unit tests, the pflow-tokenmodel Runtime cross-check, and every
-#                   generated contract's cw-multi-test parity tests
-#   conformance     pflow-cel's conformance vectors (sha256-pinned) against the
-#                   contracts in cw-multi-test; skips only what conformance/skip.json lists
+#   test            unit tests and every generated contract's cw-multi-test parity
+#                   walks (seeded, held to pflow_tokenmodel::Runtime step by step)
+#   conformance     pflow-cel's conformance vectors v3 (sha256-pinned), every one, against
+#                   the contracts in cw-multi-test; conformance/skip.json lists exactly the
+#                   vectors that do not simply agree, with reasons; then regenerates
+#                   ontology/cosmwasm.json and README.md's parity table and diffs them
 #   wasm            build every contract to wasm32, lower it for the CosmWasm VM, cosmwasm-check
-#   wasm-parity     the same parity walks against those .wasm files, executed in cosmwasm-vm
+#   wasm-parity     the parity walks and the vectors against those .wasm files in
+#                   cosmwasm-vm; the vectors' verdicts must be the manifest's
 #   mutants         contracts broken on purpose: their parity tests, or the
 #                   conformance vectors, must fail
 #
@@ -18,7 +21,7 @@
 EXAMPLES := $(basename $(notdir $(wildcard examples/*.json)))
 CARGO := cargo
 
-.PHONY: verify tools fmt check-generated gen-into-regen clippy test conformance wasm wasm-parity mutants regen clean
+.PHONY: verify tools fmt check-generated gen-into-regen clippy test conformance manifest contract-manifests wasm wasm-parity mutants regen clean
 
 verify: tools fmt check-generated clippy test conformance mutants wasm wasm-parity
 	@echo "verify: OK ($(EXAMPLES))"
@@ -33,11 +36,16 @@ clippy:
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 
 test:
-	$(CARGO) test --workspace --locked --exclude pflow-cosmwasm-conformance
+	$(CARGO) test --workspace --locked --exclude pflow-cosmwasm-conformance --exclude pflow-cosmwasm-wasm-parity
 
 # Prints one line per vector: what pflow-cel expects, what the contract did.
 conformance:
 	$(CARGO) test --locked -p pflow-cosmwasm-conformance -- --nocapture --test-threads 1
+
+# Rewrite ontology/cosmwasm.json and README.md's parity table from the
+# vectors' verdicts (after changing the generator or the vectors).
+manifest contract-manifests:
+	PFLOW_COSMWASM_REGEN=1 $(CARGO) test --locked -p pflow-cosmwasm-conformance -- --test-threads 1
 
 mutants:
 	./scripts/mutants.sh

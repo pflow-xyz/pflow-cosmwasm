@@ -4,12 +4,14 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "The parity walks against the built .wasm contracts, run in cosmwasm-vm"
+description = "The parity walks and the conformance vectors against the built .wasm contracts, run in cosmwasm-vm"
 
 [dependencies]
-
-[dev-dependencies]
 cosmwasm-std = "=3.0.11"
 cosmwasm-vm = "=3.0.11"
-pflow-cosmwasm = { path = ".." }
+pflow-cosmwasm-harness = { path = "../harness" }
 serde_json = "1"
+
+[dev-dependencies]
+pflow-cosmwasm = { path = ".." }
+pflow-cosmwasm-conformance = { path = "../conformance" }

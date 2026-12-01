@@ -134,7 +134,11 @@ fn max_withdraw(m: &Marking, owner: &str, balances: &str, ta: &str, ts: &str) ->
 /// ERC-5725 `vestedPayout` over `schedules[token]` at `now`.
 pub fn vested(m: &Marking, schedules: &str, token: &str, now: i64) -> Option<i64> {
     let s = m.get(schedules).and_then(|x| x.get(token));
-    let f = |k: &str| s.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(0);
+    let f = |k: &str| {
+        s.and_then(|x| x.get(k))
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    };
     let (total, start, end, revoked) = (f("total"), f("start"), f("end"), f("revokedAt"));
     if revoked != 0 {
         return Some(total);
@@ -209,21 +213,22 @@ pub fn prepare(
     let mut receiver_accepts = None;
     let mut wants_receiver_at = None;
 
-    let set = |name: &str, chain_v: Value, bindings: &mut Bindings, notes: &mut Vec<Note>| {
-        match (mode, b.get(name)) {
-            (Mode::Parity, _) => {
-                bindings.insert(name.to_string(), chain_v);
-            }
-            (Mode::Vector, None) => notes.push(Note::Withheld {
-                binding: name.to_string(),
-            }),
-            (Mode::Vector, Some(v)) if *v != chain_v => notes.push(Note::Differs {
-                binding: name.to_string(),
-                value: v.clone(),
-                chain: chain_v,
-            }),
-            (Mode::Vector, Some(_)) => {}
+    let set = |name: &str, chain_v: Value, bindings: &mut Bindings, notes: &mut Vec<Note>| match (
+        mode,
+        b.get(name),
+    ) {
+        (Mode::Parity, _) => {
+            bindings.insert(name.to_string(), chain_v);
         }
+        (Mode::Vector, None) => notes.push(Note::Withheld {
+            binding: name.to_string(),
+        }),
+        (Mode::Vector, Some(v)) if *v != chain_v => notes.push(Note::Differs {
+            binding: name.to_string(),
+            value: v.clone(),
+            chain: chain_v,
+        }),
+        (Mode::Vector, Some(_)) => {}
     };
 
     for bd in a.map(|a| a.bindings.as_slice()).unwrap_or_default() {
@@ -379,7 +384,10 @@ pub fn prepare(
                             .find(|p| &p.name == i)
                             .map(|p| p.ty)
                             .unwrap_or(Scalar::Uint);
-                        (i.clone(), rendered(t, b.get(i).unwrap_or(&Value::Null), addrs))
+                        (
+                            i.clone(),
+                            rendered(t, b.get(i).unwrap_or(&Value::Null), addrs),
+                        )
                     })
                     .collect();
                 let valid = want.unwrap_or(true);
@@ -450,7 +458,12 @@ pub fn marking_of(ir: &Ir, schema: &Schema, q: &Value, addrs: &Addrs) -> Result<
         let entries = s["entries"].as_array().ok_or("entries")?;
         let v = match &st.ty {
             StateTy::Token | StateTy::Scalar(_) => match entries.first() {
-                Some(e) => typed(ir, st.ty.value(), e["value"].as_str().ok_or("value")?, addrs)?,
+                Some(e) => typed(
+                    ir,
+                    st.ty.value(),
+                    e["value"].as_str().ok_or("value")?,
+                    addrs,
+                )?,
                 None => Value::Null,
             },
             StateTy::Map { keys, value } => {
@@ -490,11 +503,7 @@ pub fn marking_of(ir: &Ir, schema: &Schema, q: &Value, addrs: &Addrs) -> Result<
 /// keyed by the account string / bytes32 string or a uint256's 32
 /// big-endian bytes, values as `cw_serde` JSON. What seeds a contract with
 /// a vector's `marking_in`.
-pub fn storage_of(
-    ir: &Ir,
-    m: &Marking,
-    addrs: &mut Addrs,
-) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
+pub fn storage_of(ir: &Ir, m: &Marking, addrs: &mut Addrs) -> Result<Kv, String> {
     fn enc(ir: &Ir, t: Scalar, v: &Value, addrs: &mut Addrs) -> Result<Value, String> {
         Ok(match (t, v) {
             (Scalar::Uint, Value::Number(n)) => {
@@ -547,6 +556,7 @@ pub fn storage_of(
             _ => Ok(k.as_bytes().to_vec()),
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         ir: &Ir,
         ns: &str,
@@ -565,7 +575,9 @@ pub fn storage_of(
             out.push((map_key(ns, prefix), serde_json::to_vec(&e).expect("json")));
             return Ok(());
         };
-        let o = v.as_object().ok_or_else(|| format!("{ns}: {v} is not a map"))?;
+        let o = v
+            .as_object()
+            .ok_or_else(|| format!("{ns}: {v} is not a map"))?;
         for (k, inner) in o {
             prefix.push(key(*kt, k, addrs)?);
             walk(ir, ns, rest, vt, inner, prefix, out, addrs)?;
@@ -582,7 +594,10 @@ pub fn storage_of(
                     continue;
                 }
                 let e = enc(ir, st.ty.value(), v, addrs)?;
-                out.push((id.as_bytes().to_vec(), serde_json::to_vec(&e).expect("json")));
+                out.push((
+                    id.as_bytes().to_vec(),
+                    serde_json::to_vec(&e).expect("json"),
+                ));
             }
             StateTy::Map { keys, value } => {
                 walk(ir, id, keys, *value, v, &mut Vec::new(), &mut out, addrs)?;
@@ -610,6 +625,9 @@ fn map_key(ns: &str, keys: &[Vec<u8>]) -> Vec<u8> {
     }
     out
 }
+
+/// Raw storage entries.
+pub type Kv = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// The `0x`-keyed object paths a marking holds, for diagnostics.
 pub fn describe(m: &Marking) -> String {

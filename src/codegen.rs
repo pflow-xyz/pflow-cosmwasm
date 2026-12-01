@@ -95,11 +95,7 @@ fn header(ir: &Ir) -> String {
 
 /// Keeps only the names `body` uses.
 fn imports(path: &str, names: &[&str], body: &str) -> String {
-    let used: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|n| uses(body, n))
-        .collect();
+    let used: Vec<&str> = names.iter().copied().filter(|n| uses(body, n)).collect();
     match used.len() {
         0 => String::new(),
         1 => format!("use {path}::{};\n", used[0]),
@@ -398,8 +394,14 @@ pub enum ContractError {{
 /// them (`firing::access_error`), else `Unauthorized`.
 fn access_errors(ir: &Ir) -> String {
     let mut out = String::new();
-    let owner = ir.actions.iter().any(|a| matches!(a.access, crate::ir::Access::Owner));
-    let role = ir.actions.iter().any(|a| matches!(a.access, crate::ir::Access::Role(..)));
+    let owner = ir
+        .actions
+        .iter()
+        .any(|a| matches!(a.access, crate::ir::Access::Owner));
+    let role = ir
+        .actions
+        .iter()
+        .any(|a| matches!(a.access, crate::ir::Access::Role(..)));
     let mut plain = false;
     if owner {
         if ir.declares("OwnableUnauthorizedAccount") {
@@ -481,7 +483,10 @@ fn declared_errors(ir: &Ir) -> String {
 }
 
 /// Raised by the access modifiers, not by a clause.
-const ACCESS_ERRORS: &[&str] = &["OwnableUnauthorizedAccount", "AccessControlUnauthorizedAccount"];
+const ACCESS_ERRORS: &[&str] = &[
+    "OwnableUnauthorizedAccount",
+    "AccessControlUnauthorizedAccount",
+];
 
 /// The error clause `i` (0-based) of `a` reverts with: its custom error,
 /// the arguments read now (a value that has none renders as `?`), or
@@ -1522,7 +1527,10 @@ pub fn read_{f}(st: &dyn Storage{gparams}) -> G<{gt}> {{
             );
         }
     }
-    let uses_uint_key = ir.states.iter().any(|s| s.ty.keys().contains(&Scalar::Uint));
+    let uses_uint_key = ir
+        .states
+        .iter()
+        .any(|s| s.ty.keys().contains(&Scalar::Uint));
     if uses_uint_key {
         b.push_str(
             r#"
@@ -2114,7 +2122,9 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             Some(w) => format!("pflow::value({}, {})?", gx.x(w), q(&a.id)),
             None => "true".into(),
         };
-        let st = if (ev.contains("(st") || cond.contains("(st")) && !b.contains("let st: &dyn Storage") {
+        let st = if (ev.contains("(st") || cond.contains("(st"))
+            && !b.contains("let st: &dyn Storage")
+        {
             "    let st: &dyn Storage = deps.storage;\n"
         } else {
             ""
@@ -2274,7 +2284,9 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             for (name, o) in list {
                 let v = match o {
                     EventSrc::Op(o) => attr_value(ir, a, o),
-                    EventSrc::Expr(_, Scalar::Addr | Scalar::Bytes32) => format!("ev_{}", snake(name)),
+                    EventSrc::Expr(_, Scalar::Addr | Scalar::Bytes32) => {
+                        format!("ev_{}", snake(name))
+                    }
                     EventSrc::Expr(..) => format!("ev_{}.to_string()", snake(name)),
                 };
                 let _ = write!(attrs, "\n                .add_attribute({}, {v})", q(name));
@@ -2328,7 +2340,11 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
                         false,
                     ),
                 };
-                let _ = write!(fields, "\n                {}: {v},", snake(fld));
+                if v == snake(fld) {
+                    let _ = write!(fields, "\n                {v},");
+                } else {
+                    let _ = write!(fields, "\n                {}: {v},", snake(fld));
+                }
             }
             let r = snake(receiver);
             let _ = write!(
@@ -2346,7 +2362,7 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
             receiver: {r}.clone(),
             hook: {qhook}.into(),
             refusal,
-            effect_error: {eff},
+            {eff},
         }},
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -2364,9 +2380,9 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
                 eff = if deferred {
                     "effect_error"
                 } else if later {
-                    "deferred"
+                    "effect_error: deferred"
                 } else {
-                    "None"
+                    "effect_error: None"
                 },
                 k1 = k + 1,
                 qexpr = q(&a.clause_texts[k]),
@@ -2455,10 +2471,7 @@ fn initial_code(ir: &Ir, s: &StateIr) -> Result<String, Error> {
         StateTy::Token => {
             let n = init.as_u64().unwrap_or(0);
             if n > 0 {
-                let _ = writeln!(
-                    out,
-                    "    store_{f}(deps.storage, Uint256::from({n}u128))?;"
-                );
+                let _ = writeln!(out, "    store_{f}(deps.storage, Uint256::from({n}u128))?;");
             }
         }
         StateTy::Scalar(t) => {

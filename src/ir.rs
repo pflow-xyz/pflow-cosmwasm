@@ -507,10 +507,7 @@ impl Typer<'_> {
         }
         if let Ok(n) = raw.parse::<u128>() {
             if ty != Scalar::Uint {
-                return Err(self.err(format!(
-                    "literal {raw} where {} is wanted",
-                    self.show(ty)
-                )));
+                return Err(self.err(format!("literal {raw} where {} is wanted", self.show(ty))));
             }
             if n > INT64_MAX {
                 return Err(self.err(format!("literal {raw} leaves int64")));
@@ -732,7 +729,9 @@ fn callback_source(call: &str, params: &BTreeMap<String, Scalar>) -> Result<Sour
     if !eoa_accepts && !rest.trim_start().starts_with("> 0 &&") {
         return Err("want `.code.length == 0 ||` or `.code.length > 0 &&`".into());
     }
-    let at = rest.find(").on").ok_or("no `(<receiver>).on<Hook>(` call")?;
+    let at = rest
+        .find(").on")
+        .ok_or("no `(<receiver>).on<Hook>(` call")?;
     let after = &rest[at + 2..];
     let open = after.find('(').ok_or("hook call has no arguments")?;
     let name = after[..open].to_string();
@@ -804,7 +803,9 @@ fn binding_source(
     };
     match b.source {
         BindingSource::Clock => Ok(Source::Clock),
-        BindingSource::View if b.call.starts_with("maxWithdraw(") || b.call.starts_with("maxRedeem(") => {
+        BindingSource::View
+            if b.call.starts_with("maxWithdraw(") || b.call.starts_with("maxRedeem(") =>
+        {
             let withdraw = b.call.starts_with("maxWithdraw(");
             let owner = arg_of(&b.call, if withdraw { "maxWithdraw" } else { "maxRedeem" })
                 .ok_or("cannot read the owner argument")?;
@@ -879,7 +880,10 @@ fn binding_source(
             Ok(Source::Vested { schedules, token })
         }
         BindingSource::View => Err(format!("view {:?} has no computation here", b.call)),
-        BindingSource::Signature if b.call.contains("Permit(owner, spender, value, nonces[owner], deadline)") => {
+        BindingSource::Signature
+            if b.call
+                .contains("Permit(owner, spender, value, nonces[owner], deadline)") =>
+        {
             for p in ["owner", "spender", "value", "deadline"] {
                 if !params.contains_key(p) {
                     return Err(format!("permit needs parameter {p}"));
@@ -931,7 +935,10 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
         for f in &t.fields {
             let ft = parse_scalar(&f.typ, schema)
                 .map_err(|e| Error::Type(format!("struct {}: field {}: {e}", t.name, f.name)))?;
-            if !matches!(ft, Scalar::Uint | Scalar::Bool | Scalar::Addr | Scalar::Bytes32) {
+            if !matches!(
+                ft,
+                Scalar::Uint | Scalar::Bool | Scalar::Addr | Scalar::Bytes32
+            ) {
                 return Err(Error::Unsupported(format!(
                     "struct {}: field {} of type {}",
                     t.name, f.name, f.typ
@@ -1216,8 +1223,10 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
                     return Err(t.err(format!("onlyRole({written}): a {}", t.show(rt))));
                 }
                 match by_id.get(acl::ROLES).map(|s| &s.ty) {
-                    Some(StateTy::Map { keys, value: Scalar::Bool })
-                        if *keys == [Scalar::Bytes32, Scalar::Addr] => {}
+                    Some(StateTy::Map {
+                        keys,
+                        value: Scalar::Bool,
+                    }) if *keys == [Scalar::Bytes32, Scalar::Addr] => {}
                     _ => return Err(t.err("onlyRole needs roles: map[bytes32]map[address]bool")),
                 }
                 Access::Role(d, written)
@@ -1315,7 +1324,9 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
                     let op = match src.as_str() {
                         "caller" => EventSrc::Op(Operand::Caller),
                         "address(0)" => EventSrc::Op(Operand::Zero),
-                        p if t.params.contains_key(p) => EventSrc::Op(Operand::Param(p.to_string())),
+                        p if t.params.contains_key(p) => {
+                            EventSrc::Op(Operand::Param(p.to_string()))
+                        }
                         p => {
                             let bad = || {
                                 t.err(format!(
@@ -1558,7 +1569,11 @@ fn clause_err(
 
 /// An emission (`Action.emits`, `Schema.genesis_events`), its attributes
 /// in the declared event's parameter order.
-fn emit_ir(t: &mut Typer, schema: &Schema, e: &pflow_tokenmodel::schema::Emit) -> Result<EmitIr, Error> {
+fn emit_ir(
+    t: &mut Typer,
+    schema: &Schema,
+    e: &pflow_tokenmodel::schema::Emit,
+) -> Result<EmitIr, Error> {
     let ev = schema
         .event_by_id(&e.event)
         .ok_or_else(|| t.err(format!("emits undeclared event {}", e.event)))?;

@@ -100,6 +100,8 @@ mod tests {
         assert_eq!(a.to_hex(&c), h);
         assert_eq!(a.to_chain(ZERO), "");
         assert_eq!(a.to_hex(""), ZERO);
-        MockApi::default().addr_validate(&c).expect("a valid account");
+        MockApi::default()
+            .addr_validate(&c)
+            .expect("a valid account");
     }
 }

@@ -20,9 +20,9 @@ use std::collections::BTreeMap;
 use pflow_cosmwasm::ir::{self, EmitIr, EventSrc, Ir, Operand, ViewValue};
 use pflow_cosmwasm::types::Scalar;
 use pflow_cosmwasm::Schema;
-use pflow_tokenmodel::standards::walk::{self, Rng};
 use pflow_tokenmodel::firing::eval::{eval_guard, eval_value};
 use pflow_tokenmodel::firing::{Bindings, Marking};
+use pflow_tokenmodel::standards::walk::{self, Rng};
 use pflow_tokenmodel::Runtime;
 use serde_json::{json, Value};
 
@@ -56,7 +56,10 @@ impl Report {
     pub fn summary(&self) -> String {
         let mut s = format!("{}: {} steps\n", self.name, self.steps);
         for (a, t) in &self.per_action {
-            s.push_str(&format!("  {a:<28} fired {:>4}  refused {:?}\n", t.fired, t.refused));
+            s.push_str(&format!(
+                "  {a:<28} fired {:>4}  refused {:?}\n",
+                t.fired, t.refused
+            ));
         }
         s
     }
@@ -193,10 +196,14 @@ fn check_event(
     for (k, v) in want {
         let got = get(&k);
         // A struct attribute is the contract's JSON: compared as values.
-        let st = a.params.iter().find(|p| p.name == k).and_then(|p| match p.ty {
-            Scalar::Struct(i) => Some(i),
-            _ => None,
-        });
+        let st = a
+            .params
+            .iter()
+            .find(|p| p.name == k)
+            .and_then(|p| match p.ty {
+                Scalar::Struct(i) => Some(i),
+                _ => None,
+            });
         if let (Some(i), Some(g)) = (st, &got) {
             let gv: Value = serde_json::from_str(g).unwrap_or(Value::Null);
             let wv: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
@@ -391,7 +398,14 @@ fn walk_once<C: Chain>(
         "{name}: the deployed contract's marking is not the initial marking"
     );
     let genesis_marking = rt.marking_json();
-    if let Err(e) = check_deployment(ir, &rt.schema, &mut chain, &genesis_marking, &mut addrs, true) {
+    if let Err(e) = check_deployment(
+        ir,
+        &rt.schema,
+        &mut chain,
+        &genesis_marking,
+        &mut addrs,
+        true,
+    ) {
         panic!("{name}: deployment: {e}");
     }
     let actions: Vec<String> = ir.actions.iter().map(|a| a.id.clone()).collect();
@@ -440,7 +454,9 @@ fn walk_once<C: Chain>(
             (Ok(()), Ok(events)) => {
                 seq += 1;
                 tally.fired += 1;
-                if let Err(e) = check_event(ir, &rt.schema, &before, &t, &tx, seq, events, &mut addrs) {
+                if let Err(e) =
+                    check_event(ir, &rt.schema, &before, &t, &tx, seq, events, &mut addrs)
+                {
                     panic!("{}\n  event: {e}", ctx());
                 }
             }

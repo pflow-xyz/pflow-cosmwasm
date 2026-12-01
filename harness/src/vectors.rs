@@ -147,8 +147,7 @@ impl Want {
 
 /// The net a vector names, as the vectors file gives it.
 pub fn net_of(doc: &Value, net: &str) -> Net {
-    serde_json::from_value(doc["nets"][net].clone())
-        .unwrap_or_else(|e| panic!("{net}: net: {e}"))
+    serde_json::from_value(doc["nets"][net].clone()).unwrap_or_else(|e| panic!("{net}: net: {e}"))
 }
 
 fn obj(v: &Value) -> Marking {
@@ -256,7 +255,17 @@ pub fn run<C: Chain>(
         contract: contract_addr(),
         receiver: None,
     };
-    let tx0 = prepare(ir, s, &m_in, &transition, &bindings, time, &probe, &mut addrs, Mode::Vector);
+    let tx0 = prepare(
+        ir,
+        s,
+        &m_in,
+        &transition,
+        &bindings,
+        time,
+        &probe,
+        &mut addrs,
+        Mode::Vector,
+    );
     if let Some(Note::Withheld { binding }) = tx0
         .notes
         .iter()
@@ -268,13 +277,27 @@ pub fn run<C: Chain>(
         return out;
     }
 
-    let init = bridge::instantiate_msg(ir, &pflow_tokenmodel::standards::walk::genesis_args(), &mut addrs);
+    let init = bridge::instantiate_msg(
+        ir,
+        &pflow_tokenmodel::standards::walk::genesis_args(),
+        &mut addrs,
+    );
     let mut chain = make(&Deploy {
         init,
         receiver: tx0.wants_receiver_at.clone(),
     });
     let info = chain.info();
-    let tx = prepare(ir, s, &m_in, &transition, &bindings, time, &info, &mut addrs, Mode::Vector);
+    let tx = prepare(
+        ir,
+        s,
+        &m_in,
+        &transition,
+        &bindings,
+        time,
+        &info,
+        &mut addrs,
+        Mode::Vector,
+    );
 
     // Load marking_in in place of the genesis marking.
     let genesis = pflow_tokenmodel::Runtime::new(deployed(standard)).marking_json();
@@ -303,7 +326,9 @@ pub fn run<C: Chain>(
                 binding,
                 value,
                 chain,
-            } => Some(format!("`{binding}`: the vector's {value}, the contract's {chain}")),
+            } => Some(format!(
+                "`{binding}`: the vector's {value}, the contract's {chain}"
+            )),
             Note::Withheld { .. } => None,
         })
         .collect();
@@ -347,16 +372,26 @@ pub fn run<C: Chain>(
                 if after == m_out {
                     Ok(())
                 } else {
-                    Err(format!("fired, but the marking is {} not {}", bridge::describe(&after), bridge::describe(&m_out)))
+                    Err(format!(
+                        "fired, but the marking is {} not {}",
+                        bridge::describe(&after),
+                        bridge::describe(&m_out)
+                    ))
                 }
             } else if target.kind == "marking_mismatch" {
                 if after != m_out && after.get(&target.at) != m_out.get(&target.at) {
                     Ok(())
                 } else {
-                    Err(format!("the output agrees with the tampered marking_out at {}", target.at))
+                    Err(format!(
+                        "the output agrees with the tampered marking_out at {}",
+                        target.at
+                    ))
                 }
             } else {
-                Err(format!("fired; pflow refuses ({} at {})", target.kind, target.at))
+                Err(format!(
+                    "fired; pflow refuses ({} at {})",
+                    target.kind, target.at
+                ))
             };
             ("valid".to_string(), verdict)
         }
@@ -392,7 +427,10 @@ pub fn run<C: Chain>(
                 None => r.kind.clone(),
             };
             let verdict = if target.valid || target.kind == "marking_mismatch" {
-                Err(format!("refused: {}", text.lines().last().unwrap_or_default()))
+                Err(format!(
+                    "refused: {}",
+                    text.lines().last().unwrap_or_default()
+                ))
             } else if !agrees(&r, &target.kind, &target.at) {
                 Err(format!(
                     "refused with {} at {:?}, pflow {} at {}: {}",

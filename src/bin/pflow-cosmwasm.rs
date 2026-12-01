@@ -60,9 +60,7 @@ fn main() {
                 let mut fmt = true;
                 while let Some(a) = args.next() {
                     match a.as_str() {
-                        "--crate-name" => {
-                            opts.crate_name = args.next().unwrap_or_else(|| usage())
-                        }
+                        "--crate-name" => opts.crate_name = args.next().unwrap_or_else(|| usage()),
                         "--no-fmt" => fmt = false,
                         _ => usage(),
                     }
@@ -81,11 +79,15 @@ fn main() {
                 };
                 for s in pflow_tokenmodel::standards::all() {
                     let dir = pflow_cosmwasm::standard_dir(&s.id);
-                    let files =
-                        pflow_cosmwasm::generate(&s.schema, &Options::new(&dir))
-                            .map_err(|e| Error::Schema(format!("{}: {e}", s.id)))?;
+                    let files = pflow_cosmwasm::generate(&s.schema, &Options::new(&dir))
+                        .map_err(|e| Error::Schema(format!("{}: {e}", s.id)))?;
                     write(&root.join(&dir), &files, fmt)?;
-                    eprintln!("{}: wrote {} files to {}", s.id, files.len(), root.join(&dir).display());
+                    eprintln!(
+                        "{}: wrote {} files to {}",
+                        s.id,
+                        files.len(),
+                        root.join(&dir).display()
+                    );
                 }
             }
             _ => usage(),

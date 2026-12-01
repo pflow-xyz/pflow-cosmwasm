@@ -88,7 +88,12 @@ pub fn receiver_answer(msg: &Value, accept: bool) -> Result<String, String> {
     }
 }
 
-fn receiver_execute(deps: DepsMut, _env: Env, _info: MessageInfo, msg: Value) -> StdResult<Response> {
+fn receiver_execute(
+    deps: DepsMut,
+    _env: Env,
+    _info: MessageInfo,
+    msg: Value,
+) -> StdResult<Response> {
     let accept = deps.storage.get(ACCEPT_KEY).as_deref() == Some(b"true");
     match receiver_answer(&msg, accept) {
         Ok(hook) => Ok(Response::new().add_attribute("accepted", hook)),

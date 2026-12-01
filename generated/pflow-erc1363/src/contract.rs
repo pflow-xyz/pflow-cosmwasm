@@ -977,7 +977,7 @@ pub fn execute_transfer_and_call(
             receiver: to.clone(),
             hook: "onTransferReceived".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -986,7 +986,7 @@ pub fn execute_transfer_and_call(
             msg: to_json_binary(&ReceiverMsg::OnTransferReceived {
                 operator: caller.clone(),
                 from: caller.clone(),
-                value: value,
+                value,
                 data: Binary::default(),
             })?,
             funds: vec![],
@@ -1161,7 +1161,7 @@ pub fn execute_transfer_from_and_call(
             receiver: to.clone(),
             hook: "onTransferReceived".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -1170,7 +1170,7 @@ pub fn execute_transfer_from_and_call(
             msg: to_json_binary(&ReceiverMsg::OnTransferReceived {
                 operator: caller.clone(),
                 from: from.clone(),
-                value: value,
+                value,
                 data: Binary::default(),
             })?,
             funds: vec![],
@@ -1316,7 +1316,7 @@ pub fn execute_approve_and_call(
             receiver: spender.clone(),
             hook: "onApprovalReceived".into(),
             refusal,
-            effect_error: effect_error,
+            effect_error,
         },
     )?;
     Ok(response.add_submessage(SubMsg::reply_always(
@@ -1324,7 +1324,7 @@ pub fn execute_approve_and_call(
             contract_addr: spender,
             msg: to_json_binary(&ReceiverMsg::OnApprovalReceived {
                 owner: caller.clone(),
-                value: value,
+                value,
                 data: Binary::default(),
             })?,
             funds: vec![],
