@@ -2,13 +2,6 @@ load("@rules_rust//rust:defs.bzl", "rust_binary")
 
 package(default_visibility = ["//visibility:public"])
 
-# Cuts conformance.json into one slice per net (//backends/cosmwasm:split).
-rust_binary(
-    name = "conformance_split",
-    srcs = ["conformance_split.rs"],
-    deps = ["@crates//:serde_json"],
-)
-
 # cosmwasm-check 3.0.11 from its crates.io source and the Cargo.lock it ships
 # (MODULE.bazel): what `cargo install --locked` builds.
 rust_binary(

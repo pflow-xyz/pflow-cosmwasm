@@ -11,7 +11,8 @@
 #   //backends/cosmwasm:<Name>_wasm                     <Name>.wasm, as the chain
 #                                                       runs it
 #
-# :split cuts conformance/testdata/conformance.json into one slice per net,
+# :split cuts conformance/testdata/conformance.json (this repo's sha-pinned
+# copy) into one slice per net with pflow-rs's own splitter,
 # so editing one standard's vectors re-runs only its targets; it fails when
 # the file's nets and bazel/standards.bzl differ.
 
@@ -26,9 +27,9 @@ genrule(
     name = "split",
     srcs = ["//conformance:testdata/conformance.json"],
     outs = ["vectors/%s.json" % p for _, p in _NETS],
-    cmd = "$(execpath //bazel/tools:conformance_split) $(location //conformance:testdata/conformance.json) " +
+    cmd = "$(execpath @pflow_rs//crates/pflow-cel:conformance_split) $(location //conformance:testdata/conformance.json) " +
           " ".join(["'%s=$(location vectors/%s.json)'" % (n, p) for n, p in _NETS]),
-    tools = ["//bazel/tools:conformance_split"],
+    tools = ["@pflow_rs//crates/pflow-cel:conformance_split"],
 )
 
 [cosmwasm_standard(s) for s in STANDARDS]

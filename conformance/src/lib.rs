@@ -28,7 +28,7 @@ use pflow_tokenmodel::standards::{self, Standard};
 use serde_json::{json, Value};
 
 /// pflow-rs's `crates/pflow-cel/testdata/conformance.json` (v5, pflow-rs
-/// 35f827f), the same bytes as go-pflow's `cel/testdata`.
+/// ed15370), the same bytes as go-pflow's `cel/testdata`.
 pub const VECTORS: &str = include_str!("../testdata/conformance.json");
 /// The digest pflow-rs and go-pflow pin.
 pub const VECTORS_SHA256: &str = "cc41a9b3041963527ee4cea6f77bf178ecd91ac5069608906b3ecd7db15ee379";

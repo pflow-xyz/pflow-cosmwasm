@@ -47,7 +47,7 @@ cosmwasm-vm's test instance, locally. Not on crates.io.
 | cw-storage-plus, cw-multi-test | 3.0.1 |
 | cosmwasm-check | 3.0.11 |
 | binaryen `wasm-opt` | version_133 |
-| pflow-rs | `35f827f` (main: standards v2.2, conformance v5, manifest 1.2; git rev in `Cargo.toml`) |
+| pflow-rs | `ed15370` (main: standards v2.2, conformance v5, manifest 1.2; git rev in `Cargo.toml`) |
 
 Everything else is pinned by `Cargo.lock`, and every cargo call in the
 Makefile passes `--locked`.
@@ -195,7 +195,7 @@ backend's classes and why are in `conformance/skip.json`). From
 ## Conformance with pflow-cel
 
 `conformance/testdata/conformance.json` is pflow-cel's vector file v5, byte
-for byte (pflow-rs `crates/pflow-cel/testdata` at 35f827f, go-pflow
+for byte (pflow-rs `crates/pflow-cel/testdata` at ed15370, go-pflow
 `cel/testdata`; sha256 `cc41a9b3…`, pinned by the test). A vector gives a
 net, a transition, bindings, `marking_in` and a proposed `marking_out`, and
 says whether that firing is valid, else the violation and, for a standard's
