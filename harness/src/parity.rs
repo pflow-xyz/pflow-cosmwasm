@@ -377,6 +377,7 @@ fn walk_once<C: Chain>(
     seed: u64,
     steps: usize,
     focus: Option<&str>,
+    script: Option<&[(String, Bindings)]>,
     report: &mut Report,
 ) {
     let mut addrs = Addrs::new();
@@ -411,20 +412,28 @@ fn walk_once<C: Chain>(
     let actions: Vec<String> = ir.actions.iter().map(|a| a.id.clone()).collect();
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut seq = 0u64;
+    let steps = script.map_or(steps, <[_]>::len);
     for step in 0..steps {
-        let mut t = rng.pick(&actions).clone();
-        if t.starts_with("renounce") && !rng.chance(10) {
-            t = rng.pick(&actions).clone();
-        }
-        // A focused walk first builds up state (tokens minted, accounts
-        // funded) with unfocused steps, then fires `focus` half the time.
-        if let Some(f) = focus {
-            if step >= steps / 2 && rng.chance(50) {
-                t = f.to_string();
+        let (t, b, time) = match script {
+            // A replayed script: its transitions and bindings, as written.
+            Some(sc) => (sc[step].0.clone(), sc[step].1.clone(), bridge::DEFAULT_TIME),
+            None => {
+                let mut t = rng.pick(&actions).clone();
+                if t.starts_with("renounce") && !rng.chance(10) {
+                    t = rng.pick(&actions).clone();
+                }
+                // A focused walk first builds up state (tokens minted,
+                // accounts funded) with unfocused steps, then fires `focus`
+                // half the time.
+                if let Some(f) = focus {
+                    if step >= steps / 2 && rng.chance(50) {
+                        t = f.to_string();
+                    }
+                }
+                let b = walk::propose_bindings(&mut rng, &rt, &t);
+                (t, b, *rng.pick(&TIMES))
             }
-        }
-        let b = walk::propose_bindings(&mut rng, &rt, &t);
-        let time = *rng.pick(&TIMES);
+        };
         let before = rt.marking_json();
         let tx = prepare(
             ir,
@@ -537,8 +546,12 @@ pub fn check_with<C: Chain>(
         name: name.clone(),
         ..Default::default()
     };
-    for seed in SEEDS {
-        walk_once(&name, &schema, &ir, make, seed, steps, focus, &mut report);
+    let n: u64 = std::env::var("PFLOW_WALK_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(SEEDS.len() as u64);
+    for seed in 1..=n {
+        walk_once(&name, &schema, &ir, make, seed, steps, focus, None, &mut report);
     }
     // A focused transition that needs a long build-up (a vesting token in
     // a large composite) gets more seeds, until it fires.
@@ -547,7 +560,7 @@ pub fn check_with<C: Chain>(
             if report.per_action.get(f).is_some_and(|t| t.fired > 0) {
                 break;
             }
-            walk_once(&name, &schema, &ir, make, seed, steps, focus, &mut report);
+            walk_once(&name, &schema, &ir, make, seed, steps, focus, None, &mut report);
         }
     }
     if let Some(f) = focus {
@@ -558,6 +571,26 @@ pub fn check_with<C: Chain>(
             report.per_action.entry(a.id.clone()).or_default();
         }
     }
+    report
+}
+
+/// Replays `script` (transitions and their bindings, the caller among
+/// them) on pflow's firing rule and on a contract `make` deploys, with the
+/// walks' checks after every step: a scenario no random walk reaches. The
+/// report counts what fired and what was refused.
+pub fn replay<C: Chain>(
+    schema_json: &str,
+    make: &dyn Fn(&Deploy) -> C,
+    script: &[(String, Bindings)],
+) -> Report {
+    let schema: Schema = serde_json::from_str(schema_json).expect("schema JSON");
+    let ir = ir::build(&schema).expect("the schema builds");
+    let name = format!("{} (script)", schema.name);
+    let mut report = Report {
+        name: name.clone(),
+        ..Default::default()
+    };
+    walk_once(&name, &schema, &ir, make, 0, 0, None, Some(script), &mut report);
     report
 }
 

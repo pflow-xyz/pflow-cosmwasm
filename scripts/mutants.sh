@@ -12,7 +12,7 @@ MUTANTS=(
   "pflow-ownable|parity|generated/pflow-ownable/src/contract.rs|s/if caller != load_owner\(deps\.storage\)\? \{/if false \&\& caller != load_owner(deps.storage)? {/|onlyOwner opened to anyone"
   "pflow-erc721|parity|generated/pflow-erc721/src/contract.rs|s/map_or\(2, /map_or(3, /|a false clause reverts with the next clause's OpenZeppelin error"
   "pflow-erc721|parity|generated/pflow-erc721/src/contract.rs|s/if !accepted \{/if accepted {/|a receiver's answer read backwards in reply"
-  "pflow-accesscontrolenumerable|parity|generated/pflow-accesscontrolenumerable/src/contract.rs|s/store_role_member_positions\(deps\.storage, &role, &moved, v\)\?;//|swap-and-pop forgets the moved member's position"
+  "pflow-cosmwasm-conformance|scenarios|generated/pflow-accesscontrolenumerable/src/contract.rs|s/store_role_member_positions\(deps\.storage, &role, &moved, v\)\?;//|swap-and-pop forgets the moved member's position"
   "pflow-erc2612|parity|generated/pflow-erc2612/src/permit.rs|s/keccak\(&\[b\"1\"\]\)/keccak(\&[b\"2\"])/|the permit digest's domain version changed"
   "pflow-cosmwasm-conformance|conformance|generated/go-pflow-erc20/src/contract.rs|s/\/\/ 1: balances\[from\] >= amount\n    match pflow::clause\(pflow::ge\(/\/\/ 1: balances[from] >= amount\n    match pflow::clause(pflow::gt(/|transfer guard off by one, against the conformance vectors"
   "pflow-cosmwasm-conformance|conformance|generated/cel-gate/src/contract.rs|s/load_lock\(deps\.storage\)\? >= Uint256::from\(1u128\)/load_lock(deps.storage)? > Uint256::from(1u128)/|inhibitor arc misread, against the conformance vectors"

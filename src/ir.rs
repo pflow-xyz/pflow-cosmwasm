@@ -1609,3 +1609,83 @@ fn emit_ir(
         when,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn standard(id: &str) -> Ir {
+        let s = pflow_tokenmodel::standards::all()
+            .into_iter()
+            .find(|s| s.id == id)
+            .expect("a standard");
+        build(&s.schema).expect("builds")
+    }
+
+    #[test]
+    fn every_standard_builds() {
+        for s in pflow_tokenmodel::standards::all() {
+            build(&s.schema).unwrap_or_else(|e| panic!("{}: {e}", s.id));
+        }
+    }
+
+    #[test]
+    fn clause_errors_come_from_the_net() {
+        let ir = standard("pflow/ERC20");
+        let t = ir.action("transferFrom").unwrap();
+        let e = |i: usize| t.clause_errors[i].as_ref().map(|e| e.error.as_str());
+        assert_eq!(e(0), Some("ERC20InsufficientAllowance"));
+        assert_eq!(e(3), Some("ERC20InsufficientBalance"));
+        let args: Vec<String> = t.clause_errors[0]
+            .as_ref()
+            .unwrap()
+            .args
+            .iter()
+            .map(|(n, x, _)| format!("{n}={}", guard::text(x)))
+            .collect();
+        assert_eq!(
+            args,
+            ["spender=caller", "allowance=allowances[from][caller]", "needed=value"]
+        );
+        assert!(ir.declares("AccessControlUnauthorizedAccount"));
+    }
+
+    #[test]
+    fn views_interfaces_and_genesis_events() {
+        let ir = standard("pflow/ERC721");
+        let names: Vec<&str> = ir.views.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["name", "symbol", "tokenURI"]);
+        let uri = ir.views.iter().find(|v| v.name == "tokenURI").unwrap();
+        assert_eq!(
+            uri.value,
+            ViewValue::Uri {
+                base: "baseURI".into(),
+                id: "tokenId".into()
+            }
+        );
+        assert_eq!(uri.error.as_ref().unwrap().error, "ERC721NonexistentToken");
+        assert!(ir.interfaces.iter().any(|(n, id)| n == "IERC165" && id == "0x01ffc9a7"));
+        assert_eq!(ir.genesis_events[0].event, "RoleAdminChanged");
+        assert_eq!(
+            ir.meta.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["name", "symbol", "baseURI"]
+        );
+    }
+
+    #[test]
+    fn the_permit_binding_is_the_signer() {
+        let ir = standard("pflow/ERC2612");
+        let b = ir.action("permit").unwrap().binding("signer").unwrap();
+        assert_eq!(b.ty, Scalar::Addr);
+        assert!(matches!(b.source, Source::Permit { .. }));
+    }
+
+    #[test]
+    fn a_locking_mint_emits_locked() {
+        let ir = standard("pflow/ERC5192");
+        let m = ir.action("safeMint").unwrap();
+        assert_eq!(m.emits.len(), 1);
+        assert_eq!(m.emits[0].event, "Locked");
+        assert!(m.emits[0].when.is_some());
+    }
+}
