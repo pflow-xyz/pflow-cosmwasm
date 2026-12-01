@@ -1,0 +1,78 @@
+load("//bazel:rust.bzl", "integration_test", "workspace_crate")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "Cargo.toml",
+    "skip.json",
+    "testdata/conformance.json",
+])
+
+workspace_crate(
+    name = "pflow_cosmwasm_conformance",
+    compile_data = [
+        "skip.json",
+        "testdata/conformance.json",
+    ],
+    deps = [
+        "//:pflow_cosmwasm",
+        "//harness:pflow_cosmwasm_harness",
+    ],
+)
+
+# The committed contracts, for the whole-file tests (dev-dependencies by path).
+CONTRACTS = [
+        "//contracts:pflow_accesscontrol",
+        "//contracts:pflow_accesscontrolenumerable",
+        "//contracts:pflow_combined",
+        "//contracts:pflow_erc1155",
+        "//contracts:pflow_erc1363",
+        "//contracts:pflow_erc20",
+        "//contracts:pflow_erc2612",
+        "//contracts:pflow_erc4626",
+        "//contracts:pflow_erc4907",
+        "//contracts:pflow_erc5192",
+        "//contracts:pflow_erc5725",
+        "//contracts:pflow_erc721",
+        "//contracts:pflow_ownable",
+        "//contracts:pflow_zkpoll",
+        "//contracts:pflow_bitwrap_erc20",
+        "//contracts:pflow_bitwrap_erc721",
+        "//contracts:pflow_bitwrap_erc1155",
+        "//contracts:pflow_cel_gate",
+        "//contracts:pflow_go_pflow_counter",
+        "//contracts:pflow_go_pflow_erc20",
+        "//contracts:pflow_go_pflow_erc721",
+        "//contracts:pflow_go_pflow_erc1155",
+        "//contracts:pflow_go_pflow_testtoken",
+        "//contracts:pflow_tickets",
+]
+
+# Every vector against every committed contract, skip.json exactly, and the
+# ontology manifest and README parity table held to the verdicts: the whole
+# file at once (`make conformance`). //backends/cosmwasm:<Name>_conformance
+# runs one standard's slice.
+integration_test(
+    name = "conformance",
+    size = "large",
+    crate = ":pflow_cosmwasm_conformance",
+    data = [
+        "//:README.md",
+        "//:generated_files",
+        "//ontology:cosmwasm.json",
+    ],
+    deps = CONTRACTS + [
+        "//:pflow_cosmwasm",
+        "//harness:pflow_cosmwasm_harness",
+    ],
+)
+
+integration_test(
+    name = "scenarios",
+    crate = ":pflow_cosmwasm_conformance",
+    compile_data = ["//:generated/pflow-accesscontrolenumerable/pflow/schema.json"],
+    deps = CONTRACTS + [
+        "//:pflow_cosmwasm",
+        "//harness:pflow_cosmwasm_harness",
+    ],
+)

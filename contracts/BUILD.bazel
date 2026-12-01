@@ -1,0 +1,7 @@
+# Every committed contract crate under generated/ (bazel/contracts.bzl):
+# //contracts:<crate>, :<crate>_parity_test, :<crate>_wasm.
+load("//bazel:contracts.bzl", "all_contracts")
+
+package(default_visibility = ["//visibility:public"])
+
+all_contracts()

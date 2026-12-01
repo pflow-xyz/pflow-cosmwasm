@@ -1,0 +1,179 @@
+"""pflow-cosmwasm under Bazel (Bzlmod), alongside cargo.
+
+Cargo stays primary (Cargo.toml / Cargo.lock / rust-toolchain.toml are the
+source of truth; `make verify` still runs the cargo checks first). Bazel adds
+hermetic per-target builds and tests, one per canonical standard
+(docs/bazel.md): codegen, the cw-multi-test parity walks, the conformance
+vectors, and the wasm32 contract through wasm-opt, cosmwasm-check and the
+cosmwasm-vm parity walks.
+"""
+
+module(
+    name = "pflow_cosmwasm",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_shell", version = "0.6.1")
+
+# rust-toolchain.toml's 1.99.1, with the wasm32 standard library for the
+# contracts (//bazel/platforms:wasm32). Same rules_rust and Rust as pflow-rs
+# and pflow-solana, so actions share remote-cache keys.
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2021",
+    extra_target_triples = ["wasm32-unknown-unknown"],
+    versions = ["1.99.1"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+
+# Third-party crates from Cargo.lock, every workspace member listed (as
+# crate_universe requires). pflow-rs comes in the same way: Cargo.lock's git
+# source at the rev Cargo.toml pins (80a055f), so Bazel and cargo build the
+# same pflow-tokenmodel by construction. MODULE.bazel.lock records the
+# resolution; CI runs with --lockfile_mode=error.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//:Cargo.lock",
+    manifests = [
+        "//:Cargo.toml",
+    ],
+    supported_platform_triples = [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "wasm32-unknown-unknown",
+    ],
+)
+
+# pflow-solidity (a dependency of pflow-contract-manifest, which the
+# conformance crate uses) include_str!s pflow-cel's testdata/conformance.json
+# by a path outside its own crate (../../../pflow-cel/...). crate_universe
+# vendors each crate on its own, so hand the file in: pflow-cel's spoke
+# exports it, and a one-line patch reads its path from the environment.
+# rules_rust reads CARGO_PKG_VERSION from each crate's own Cargo.toml, and
+# cannot resolve pflow-rs's `version.workspace = true` in a git dependency:
+# it would be 0.0.0, which pflow-contract-manifest writes into the
+# manifests (and so into standards_sha256). bazel/pflow_rs_version.env, read
+# after the crate's own env file, sets pflow-rs's [workspace.package]
+# version at the pinned rev; bump it with the rev. (rustc_env does not
+# override an env file, hence the file.)
+crate.annotation(
+    additive_build_file_content = 'exports_files(["testdata/conformance.json"])',
+    crate = "pflow-cel",
+    repositories = ["crates"],
+    rustc_env_files = ["@@//bazel:pflow_rs_version.env"],
+)
+
+crate.annotation(
+    crate = "pflow-contract-manifest",
+    repositories = ["crates"],
+    rustc_env_files = ["@@//bazel:pflow_rs_version.env"],
+)
+
+crate.annotation(
+    crate = "pflow-tokenmodel",
+    repositories = ["crates"],
+    rustc_env_files = ["@@//bazel:pflow_rs_version.env"],
+)
+
+crate.annotation(
+    crate = "pflow-metamodel",
+    repositories = ["crates"],
+    rustc_env_files = ["@@//bazel:pflow_rs_version.env"],
+)
+
+crate.annotation(
+    crate = "pflow-core",
+    repositories = ["crates"],
+    rustc_env_files = ["@@//bazel:pflow_rs_version.env"],
+)
+
+crate.annotation(
+    crate = "pflow-dsl",
+    repositories = ["crates"],
+    rustc_env_files = ["@@//bazel:pflow_rs_version.env"],
+)
+crate.annotation(
+    compile_data = ["@crates__pflow-cel-0.3.0//:testdata/conformance.json"],
+    crate = "pflow-solidity",
+    patch_args = ["-p1"],
+    patches = ["//bazel/patches:pflow-solidity-vectors.patch"],
+    repositories = ["crates"],
+    rustc_env_files = ["@@//bazel:pflow_rs_version.env"],
+    rustc_env = {
+        "PFLOW_CEL_CONFORMANCE_JSON": "$(execpath @crates__pflow-cel-0.3.0//:testdata/conformance.json)",
+    },
+)
+use_repo(crate, "crates")
+
+# cosmwasm-check 3.0.11 (scripts/tools.sh's pin) as a tool, built from its
+# crates.io source with the Cargo.lock it ships, i.e. what
+# `cargo install --locked cosmwasm-check --version 3.0.11` builds. A bin-only
+# crate cannot be a crate_universe dependency, so the .crate is fetched
+# (sha256) and //bazel/tools:cosmwasm-check compiles its main.rs against
+# @cosmwasm_check_crates.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "cosmwasm_check_src",
+    build_file_content = 'exports_files(["Cargo.toml", "Cargo.lock", "src/main.rs"])',
+    sha256 = "7a613bcbfb3ed30518f2daf700260681757aea863aeb0b230160b53d302c8bca",
+    strip_prefix = "cosmwasm-check-3.0.11",
+    type = "tar.gz",
+    urls = ["https://static.crates.io/crates/cosmwasm-check/cosmwasm-check-3.0.11.crate"],
+)
+
+crate.from_cargo(
+    name = "cosmwasm_check_crates",
+    cargo_lockfile = "@cosmwasm_check_src//:Cargo.lock",
+    manifests = ["@cosmwasm_check_src//:Cargo.toml"],
+    supported_platform_triples = [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+    ],
+)
+use_repo(crate, "cosmwasm_check_crates")
+
+# wasm-opt from binaryen version_133, the release tarballs scripts/tools.sh
+# pins (statically linked).
+
+http_archive(
+    name = "binaryen_x86_64_linux",
+    build_file_content = 'exports_files(["bin/wasm-opt"])',
+    sha256 = "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489",
+    strip_prefix = "binaryen-version_133",
+    urls = ["https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz"],
+)
+
+http_archive(
+    name = "binaryen_aarch64_linux",
+    build_file_content = 'exports_files(["bin/wasm-opt"])',
+    sha256 = "89c07ea56faf38d0fbecf36ca8ec0721756716185f265b568e133d427f299bf8",
+    strip_prefix = "binaryen-version_133",
+    urls = ["https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-aarch64-linux.tar.gz"],
+)
+
+http_archive(
+    name = "binaryen_arm64_macos",
+    build_file_content = 'exports_files(["bin/wasm-opt"])',
+    sha256 = "ad66da82ac13f163e424b1643f16c6dfcccc98b5966296b43e52d3cab04f84a8",
+    strip_prefix = "binaryen-version_133",
+    urls = ["https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-arm64-macos.tar.gz"],
+)
+
+http_archive(
+    name = "binaryen_x86_64_macos",
+    build_file_content = 'exports_files(["bin/wasm-opt"])',
+    sha256 = "13a9b90be775c6389ce3d1f879cb8627bea56708ba8c122983941d53a8199b95",
+    strip_prefix = "binaryen-version_133",
+    urls = ["https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-macos.tar.gz"],
+)

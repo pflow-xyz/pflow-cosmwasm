@@ -1,0 +1,61 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel:contracts_list.bzl", "check_contracts_list")
+load("//bazel:rust.bzl", "example_binary", "integration_test", "workspace_crate")
+
+package(default_visibility = ["//visibility:public"])
+
+# generated/ holds no BUILD files (the generator rewrites it whole, and
+# check-generated diffs it): its files are exported from here, and
+# //generated's targets (contracts/BUILD.bazel) build them.
+exports_files(
+    glob([
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        "generated/**",
+        "examples/*.json",
+    ]),
+)
+
+check_contracts_list()
+
+filegroup(
+    name = "generated_files",
+    srcs = glob(["generated/**"]),
+)
+
+filegroup(
+    name = "examples",
+    srcs = glob(["examples/*.json"]),
+)
+
+workspace_crate(name = "pflow_cosmwasm")
+
+# The generator: `pflow-cosmwasm generate|standards ...`.
+example_binary(
+    name = "pflow-cosmwasm",
+    srcs = ["src/bin/pflow-cosmwasm.rs"],
+    crate = ":pflow_cosmwasm",
+)
+
+integration_test(
+    name = "dsl_input",
+    crate = ":pflow_cosmwasm",
+    data = [":examples"] + glob(["tests/fixtures/**"]),
+)
+
+# bazel/rust.bzl's VERSION is Cargo.toml's package version (CARGO_PKG_VERSION,
+# which the generator writes into every generated file's header).
+sh_test(
+    name = "version_test",
+    size = "small",
+    srcs = ["//bazel:version_test.sh"],
+    args = [
+        "$(rootpath Cargo.toml)",
+        "$(rootpath //bazel:rust.bzl)",
+    ],
+    data = [
+        "Cargo.toml",
+        "//bazel:rust.bzl",
+    ],
+)

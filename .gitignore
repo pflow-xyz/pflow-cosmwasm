@@ -1,2 +1,6 @@
 /target
 /.tools
+
+# Bazel: the convenience symlinks and this machine's own flags.
+/bazel-*
+/user.bazelrc

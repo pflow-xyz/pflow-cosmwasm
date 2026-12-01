@@ -24,5 +24,47 @@ jobs:
             target
           key: verify-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'scripts/tools.sh') }}
           restore-keys: verify-${{ runner.os }}-
+      # The Bazel half of make verify runs in its own job below.
       - name: make verify
-        run: make verify
+        run: make verify BAZEL=none
+
+  # The hermetic Bazel graph (docs/bazel.md): crate_universe from Cargo.lock,
+  # one row of targets per canonical standard, the contracts built for wasm32
+  # through a platform transition, wasm-opt (binaryen version_133) and
+  # cosmwasm-check 3.0.11 sha256-pinned in MODULE.bazel. Bazel downloads its
+  # own Rust; no rustup or tools.sh step. Fails if MODULE.bazel.lock is stale.
+  bazel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bazel-contrib/setup-bazel@0.19.0
+        with:
+          bazelisk-cache: true
+          disk-cache: true
+          repository-cache: true
+      # The shared bazel-remote cache, as go-pflow and pflow-rs wire it:
+      # read-only unless a trusted push; no secret means a plain local build.
+      - name: Configure Bazel remote cache
+        env:
+          CACHE_USER: ${{ secrets.BAZEL_REMOTE_CACHE_USERNAME }}
+          CACHE_PASSWORD: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD }}
+        run: |
+          if [ -z "$CACHE_PASSWORD" ]; then
+            echo "No remote-cache secret available: building without --config=remote."
+            echo "BAZEL_REMOTE=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          umask 077
+          cat > "$HOME/.netrc" <<EOF
+          machine bazel.stackdump.com
+          login $CACHE_USER
+          password $CACHE_PASSWORD
+          EOF
+          FLAGS="--config=remote"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            FLAGS="$FLAGS --remote_upload_local_results"
+          fi
+          echo "BAZEL_REMOTE=$FLAGS" >> "$GITHUB_ENV"
+      - name: bazel test //...
+        run: bazel test --lockfile_mode=error $BAZEL_REMOTE //...

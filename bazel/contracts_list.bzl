@@ -1,0 +1,400 @@
+"""The committed contract crates under generated/ (one per canonical standard
+and one per example), as Bazel data: generated/ holds no BUILD files, because
+the generator rewrites it whole and `make check-generated` diffs it, so
+//contracts builds them from here.
+
+CONTRACTS: dir -> struct(crate, files, reply): the crate name, every file the
+generator wrote (the codegen check compares exactly these), and whether the
+contract has a reply entry point (cw-multi-test's ContractWrapper needs it).
+//contracts:contracts_list_test fails when generated/ and this differ.
+"""
+
+def _c(crate, files, reply = False):
+    return struct(crate = crate, files = files, reply = reply)
+
+CONTRACTS = {
+    "bitwrap-erc1155": _c(
+        "pflow_bitwrap_erc1155",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "bitwrap-erc20": _c(
+        "pflow_bitwrap_erc20",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "bitwrap-erc721": _c(
+        "pflow_bitwrap_erc721",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "cel-gate": _c(
+        "pflow_cel_gate",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "go-pflow-counter": _c(
+        "pflow_go_pflow_counter",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "go-pflow-erc1155": _c(
+        "pflow_go_pflow_erc1155",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "go-pflow-erc20": _c(
+        "pflow_go_pflow_erc20",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "go-pflow-erc721": _c(
+        "pflow_go_pflow_erc721",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "go-pflow-testtoken": _c(
+        "pflow_go_pflow_testtoken",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "pflow-accesscontrol": _c(
+        "pflow_accesscontrol",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "pflow-accesscontrolenumerable": _c(
+        "pflow_accesscontrolenumerable",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "pflow-combined": _c(
+        "pflow_combined",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+        reply = True,
+    ),
+    "pflow-erc1155": _c(
+        "pflow_erc1155",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+        reply = True,
+    ),
+    "pflow-erc1363": _c(
+        "pflow_erc1363",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+        reply = True,
+    ),
+    "pflow-erc20": _c(
+        "pflow_erc20",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "pflow-erc2612": _c(
+        "pflow_erc2612",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/permit.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "pflow-erc4626": _c(
+        "pflow_erc4626",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "pflow-erc4907": _c(
+        "pflow_erc4907",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+        reply = True,
+    ),
+    "pflow-erc5192": _c(
+        "pflow_erc5192",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+        reply = True,
+    ),
+    "pflow-erc5725": _c(
+        "pflow_erc5725",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+        reply = True,
+    ),
+    "pflow-erc721": _c(
+        "pflow_erc721",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+        reply = True,
+    ),
+    "pflow-ownable": _c(
+        "pflow_ownable",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "pflow-zkpoll": _c(
+        "pflow_zkpoll",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "src/verifier.rs",
+            "tests/parity.rs",
+        ],
+    ),
+    "tickets": _c(
+        "pflow_tickets",
+        [
+            "Cargo.toml",
+            "pflow/contract.json",
+            "pflow/schema.json",
+            "src/contract.rs",
+            "src/error.rs",
+            "src/lib.rs",
+            "src/msg.rs",
+            "src/pflow.rs",
+            "src/state.rs",
+            "tests/parity.rs",
+        ],
+    ),
+}
+
+def contract_srcs(dir):
+    """The crate's src/*.rs, as labels exported by the root package."""
+    return ["//:generated/%s/%s" % (dir, f) for f in CONTRACTS[dir].files if f.startswith("src/")]
+
+def check_contracts_list():
+    """Fails the build (when the root package loads) unless CONTRACTS lists
+    exactly the files under generated/: a new example, or a file the
+    generator starts writing, cannot go unbuilt."""
+    have = sorted(native.glob(["generated/**"]))
+    want = sorted(["generated/%s/%s" % (d, f) for d, c in CONTRACTS.items() for f in c.files])
+    if have != want:
+        extra = [f for f in have if f not in want]
+        missing = [f for f in want if f not in have]
+        fail("bazel/contracts_list.bzl and generated/ differ: not listed %s, listed and absent %s" % (extra, missing))
