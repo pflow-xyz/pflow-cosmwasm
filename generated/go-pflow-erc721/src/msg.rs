@@ -100,6 +100,12 @@ pub enum QueryMsg {
     /// The value of `balances` at the given keys.
     #[returns(cosmwasm_std::Uint256)]
     Balances { key0: String },
+    /// `balanceOf(address owner) returns (uint256)`: OpenZeppelin `ERC721.balanceOf`: the tokens `owner` holds; the zero address (the empty string) is `ERC721InvalidOwner`.
+    #[returns(cosmwasm_std::Uint256)]
+    BalanceOf { owner: String },
+    /// `ownerOf(uint256 tokenId) returns (address)`: OpenZeppelin `ERC721.ownerOf`: a token no one owns is `ERC721NonexistentToken`.
+    #[returns(String)]
+    OwnerOf { token_id: Uint256 },
 }
 
 /// The marking, every value rendered as text: an integer in decimal, an

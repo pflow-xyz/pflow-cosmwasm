@@ -13,7 +13,7 @@
 //! - the access modifier (`onlyOwner`, `onlyRole(R)`) checked before the
 //!   guard, with OpenZeppelin's errors, then each top-level `&&` clause of
 //!   the guard as a check with CEL's semantics ([`guard`]), reverting with
-//!   the OpenZeppelin error the schema declares for it or `GuardFailed`;
+//!   the OpenZeppelin error the schema declares for it or `PflowGuardFalse`;
 //! - the declared bindings computed in the contract: the block time, the
 //!   ERC-4626 and ERC-5725 views, the permit signature, receiver callbacks
 //!   as `SubMsg`s settled in `reply`, a stub proof verifier;
@@ -27,6 +27,7 @@
 pub mod codegen;
 pub mod guard;
 pub mod ir;
+pub mod oz;
 pub mod types;
 
 use std::path::Path;

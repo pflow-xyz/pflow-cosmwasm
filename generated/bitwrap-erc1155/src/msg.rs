@@ -110,6 +110,15 @@ pub enum QueryMsg {
     /// The value of `operators` at the given keys.
     #[returns(bool)]
     Operators { key0: String, key1: String },
+    /// `balanceOf(address account, uint256 id) returns (uint256)`: OpenZeppelin `ERC1155.balanceOf`.
+    #[returns(cosmwasm_std::Uint256)]
+    BalanceOf { account: String, id: Uint256 },
+    /// `balanceOfBatch(address[] accounts, uint256[] ids) returns (uint256[])`: OpenZeppelin `ERC1155.balanceOfBatch`: lists of different lengths are `ERC1155InvalidArrayLength(ids.length, accounts.length)`.
+    #[returns(Vec<cosmwasm_std::Uint256>)]
+    BalanceOfBatch {
+        accounts: Vec<String>,
+        ids: Vec<Uint256>,
+    },
 }
 
 /// The marking, every value rendered as text: an integer in decimal, an

@@ -1,4 +1,4 @@
-//! pflow-cel's conformance vectors (v3) against a deployed contract, in
+//! pflow-cel's conformance vectors (v4) against a deployed contract, in
 //! cw-multi-test (`conformance/`) or cosmwasm-vm (`wasm-parity/`).
 //!
 //! A vector names a net, a transition, its bindings, `marking_in` and a
@@ -20,9 +20,15 @@
 //!    same violation kind at the same place, binding or transition, and
 //!    the same custom error; a valid firing's event too.
 //!
-//! The contract computes some bindings itself. A vector that leaves one
-//! out cannot be a call ([`Class::NotACall`]), nor can one whose integer is
-//! negative where the message has a `uint256`. One whose value is not the
+//! Some vectors check the validator rather than a contract. Version 4
+//! marks each such vector with `not_a_call`, the classes of the file's
+//! shared vocabulary that apply to it; this backend cannot send the
+//! classes in [`NOT_A_CALL`], and a vector carrying one is
+//! [`Class::NotACall`] with that class, without running. A vector it finds
+//! it cannot send that carries none of them is a failure: the vocabulary
+//! and this backend disagree.
+//!
+//! The contract computes some bindings itself. One whose value is not the
 //! one the contract computes from `marking_in` is run with the computed
 //! value: if that changes pflow's own verdict the vector is a
 //! [`Class::KnownDisagreement`], held to pflow's verdict under the
@@ -43,6 +49,28 @@ use crate::verdict::{agrees, refusal, unsendable};
 /// holds, in seconds.
 pub const MAX_TIME: u64 = u64::MAX / 1_000_000_000;
 
+/// The `not_a_call` classes (conformance v4, `not_a_call_classes`) no
+/// CosmWasm message can express, each with why. `field_omitted` is not one:
+/// a struct field a message leaves out is its zero (`#[serde(default)]`),
+/// as the vector means.
+pub const NOT_A_CALL: &[(&str, &str)] = &[
+    ("missing_binding", "a message carries every field of its variant, and the contract computes its declared bindings itself (a receiver's answer, a view, the block time, a permit's signer)"),
+    ("zero_caller", "the sender of a CosmWasm message is the address of a key that signed it; no key has the empty address"),
+    ("malformed_marking", "no contract storage holds the marking (an unknown place, a negative count, a non-canonical key, a value of the wrong type)"),
+    ("timestamp_range", "a block time is a Timestamp, u64 nanoseconds: at most 18446744073 seconds"),
+    ("negative_uint", "a Uint256 field does not parse a negative integer"),
+];
+
+/// The first class of `v`'s `not_a_call` this backend cannot express.
+pub fn not_a_call(v: &Value) -> Option<String> {
+    v["not_a_call"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|c| NOT_A_CALL.iter().any(|(k, _)| k == c))
+        .map(str::to_string)
+}
+
 /// The suite label the manifest gives these vectors.
 pub fn suite(doc: &Value) -> String {
     format!(
@@ -60,7 +88,7 @@ pub enum Class {
     /// that changes pflow's verdict; the contract agrees with pflow under
     /// the computed value.
     KnownDisagreement(String),
-    /// No message can say what the vector says.
+    /// No message can say what the vector says: the `not_a_call` class.
     NotACall(String),
     /// The contract's verdict is not the vector's (a failure).
     Disagree(String),
@@ -223,10 +251,19 @@ pub fn run<C: Chain>(
         contract: "not run".into(),
         class: Class::Agree,
     };
+    if let Some(c) = not_a_call(v) {
+        out.class = Class::NotACall(c);
+        return out;
+    }
+    // Past here every vector is a call: one this backend finds it cannot
+    // send is a failure (`no_call`).
+    let no_call = |why: String| {
+        Class::Disagree(format!(
+            "no message can say this ({why}), and the vector carries no not_a_call class for it"
+        ))
+    };
     if want.kind == "malformed_marking" {
-        out.class = Class::NotACall(
-            "the vector's marking is malformed: no contract storage holds it".into(),
-        );
+        out.class = no_call("a malformed marking".into());
         return out;
     }
     let bindings: Bindings = obj(&v["bindings"]);
@@ -236,7 +273,7 @@ pub fn run<C: Chain>(
             .iter()
             .find(|p| !bindings.contains_key(&p.name) && !a.default_true.contains(&p.name))
         {
-            out.class = Class::NotACall(format!(
+            out.class = no_call(format!(
                 "the vector leaves out `{}`, a field of every {} message",
                 p.name, transition
             ));
@@ -271,7 +308,7 @@ pub fn run<C: Chain>(
         .iter()
         .find(|n| matches!(n, Note::Withheld { .. }))
     {
-        out.class = Class::NotACall(format!(
+        out.class = no_call(format!(
             "the vector leaves out `{binding}`, which the contract computes itself"
         ));
         return out;
@@ -306,7 +343,7 @@ pub fn run<C: Chain>(
     match bridge::storage_of(ir, &m_in, &mut addrs) {
         Ok(kv) => chain.write_storage(&kv),
         Err(e) => {
-            out.class = Class::NotACall(format!("marking_in cannot be stored: {e}"));
+            out.class = no_call(format!("marking_in cannot be stored: {e}"));
             return out;
         }
     }
@@ -358,7 +395,7 @@ pub fn run<C: Chain>(
     }
 
     if tx.time > MAX_TIME {
-        out.class = Class::NotACall(format!(
+        out.class = no_call(format!(
             "block time {} is past what a chain's timestamp holds",
             tx.time
         ));
@@ -400,7 +437,7 @@ pub fn run<C: Chain>(
             out.class = if target.valid {
                 Class::Disagree(format!("a negative uint256 field, but pflow fires: {text}"))
             } else {
-                Class::NotACall("a negative integer where the message has a uint256".into())
+                no_call("a negative integer where the message has a uint256".into())
             };
             return out;
         }

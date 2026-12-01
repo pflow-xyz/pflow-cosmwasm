@@ -11,7 +11,7 @@ use crate::msg::{
     Entry, ExecuteMsg, InstantiateMsg, MarkingResponse, ModelResponse, QueryMsg, StateEntries,
 };
 use crate::pflow;
-use crate::state::{load_owner, store_owner, OWNER, SEQ};
+use crate::state::{load_owner, store_owner, OWNER};
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
 /// Deploys the net at its initial marking, the genesis parameters
@@ -23,7 +23,6 @@ pub fn instantiate(
     _info: MessageInfo,
     mut msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     msg.initial_owner = pflow::valid_addr(deps.api, "initialOwner", msg.initial_owner)?;
     store_owner(deps.storage, msg.initial_owner.clone())?;
     Ok(Response::new()
@@ -89,7 +88,7 @@ pub fn execute_transfer_ownership(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transferOwnership".into(),
             detail,
         });
@@ -101,13 +100,10 @@ pub fn execute_transfer_ownership(
     // owner = newOwner
     store_owner(deps.storage, new_owner.clone())?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transferOwnership")
         .add_event(
             Event::new("OwnershipTransferred")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("previousOwner", caller.clone())
                 .add_attribute("newOwner", new_owner.clone()),
         );
@@ -134,13 +130,10 @@ pub fn execute_renounce_ownership(
     // owner = zero
     store_owner(deps.storage, String::new())?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "renounceOwnership")
         .add_event(
             Event::new("OwnershipTransferred")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("previousOwner", caller.clone())
                 .add_attribute("newOwner", String::new()),
         );

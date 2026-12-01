@@ -3,7 +3,7 @@
   "generator": "pflow-cosmwasm 0.1.0",
   "lib": "pflow_combined",
   "model": {
-    "cid": "cid:9b034fcd6a140a457acc6cddd91858581d9a432625e0a04c51fdeea7b0b198b5",
+    "cid": "cid:37390b15ec6797f6c7b2a8a635a68b3f8054c8b46df4c945c9f379cd2df01ccc",
     "name": "Combined",
     "version": "1.0.0"
   },

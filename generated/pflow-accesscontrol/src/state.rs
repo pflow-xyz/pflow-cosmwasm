@@ -3,10 +3,7 @@
 
 use crate::pflow::{self, G};
 use cosmwasm_std::{StdResult, Storage};
-use cw_storage_plus::{Item, Map};
-
-/// Events emitted so far; each event carries its number as `seq`.
-pub const SEQ: Item<u64> = Item::new("pflow:seq");
+use cw_storage_plus::Map;
 
 /// `roles` (map, exported).
 pub const ROLES: Map<(&str, &str), bool> = Map::new("roles");

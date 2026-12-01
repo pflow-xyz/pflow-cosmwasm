@@ -5,10 +5,13 @@
 #   check-generated regenerate every example into target/regen/ and diff against generated/
 #   clippy          clippy -D warnings, all targets
 #   test            unit tests and every generated contract's cw-multi-test parity
-#                   walks (seeded, held to pflow_tokenmodel::Runtime step by step)
-#   conformance     pflow-cel's conformance vectors v3 (sha256-pinned), every one, against
+#                   walks (seeded, held to pflow_tokenmodel::Runtime step by step; the
+#                   OpenZeppelin-named queries against the marking at deployment and
+#                   after each walk)
+#   conformance     pflow-cel's conformance vectors v4 (sha256-pinned), every one, against
 #                   the contracts in cw-multi-test; conformance/skip.json lists exactly the
-#                   vectors that do not simply agree, with reasons; then regenerates
+#                   vectors that do not simply agree (a not_a_call vector by its shared
+#                   class), with reasons; then regenerates
 #                   ontology/cosmwasm.json and README.md's parity table and diffs them
 #   wasm            build every contract to wasm32, lower it for the CosmWasm VM, cosmwasm-check
 #   wasm-parity     the parity walks and the vectors against those .wasm files in

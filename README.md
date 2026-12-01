@@ -19,7 +19,7 @@ contract is run against every pflow-cel conformance vector of its net, in
 cw-multi-test and again as built `.wasm` in cosmwasm-vm.
 
 ```sh
-make verify   # fmt, freshness, clippy, parity walks, conformance v3, manifest, mutants, wasm32 + cosmwasm-check, the same in cosmwasm-vm
+make verify   # fmt, freshness, clippy, parity walks, conformance v4, manifest, mutants, wasm32 + cosmwasm-check, the same in cosmwasm-vm
 ```
 
 Nothing here deploys anywhere: the contracts run in cw-multi-test and in
@@ -32,8 +32,8 @@ cosmwasm-vm's test instance, locally. Not on crates.io.
 | `tools` | Installs the pinned `wasm-opt` (binaryen version_133, sha256-checked) and `cosmwasm-check` 3.0.11 into `.tools/`. |
 | `fmt`, `clippy` | The generator, the harness and every generated contract are rustfmt-clean and clippy-clean (`-D warnings`). |
 | `check-generated` | `generated/` is exactly what the generator writes today from `standards::all()` and `examples/`. A hand edit or a stale generation fails. |
-| `test` | Generator unit tests, and each contract's generated `tests/parity.rs` in cw-multi-test (the harness is `harness/`): a mixed walk and one walk focused on each transition (three seeds; a focused walk first builds up state, and takes more seeds until its transition fires). At every step pflow and the contract both fire, or both refuse with the same violation kind at the same place, binding or transition **and the same OpenZeppelin error**; the markings are equal; a firing emits the transition's event with its attributes and `seq`, and the `emits` events whose condition holds. At deployment and after every walk: the genesis events, every declared view (`name`, `tokenURI`, ...) over the marking, `supportsInterface`. Every transition must fire. |
-| `conformance` | pflow-cel's conformance vectors v3 (sha256-pinned), all 485, in cw-multi-test (below). Then `ontology/cosmwasm.json` and this README's parity table are regenerated from the verdicts and must equal the committed ones. Also scripted scenarios no random walk reaches, replayed with the walks' checks (`conformance/tests/scenarios.rs`: AccessControlEnumerable's swap-and-pop when a member other than the last is revoked or renounces, pflow-rs's own script). |
+| `test` | Generator unit tests, and each contract's generated `tests/parity.rs` in cw-multi-test (the harness is `harness/`): a mixed walk and one walk focused on each transition (three seeds; a focused walk first builds up state, and takes more seeds until its transition fires). At every step pflow and the contract both fire, or both refuse with the same violation kind at the same place, binding or transition **and the same OpenZeppelin error**; the markings are equal; a firing emits the transition's event with exactly its standard attributes (no extra ones), and the `emits` events whose condition holds. At deployment and after every walk: the genesis events, every declared view (`name`, `tokenURI`, ...) over the marking, `supportsInterface`, and every OpenZeppelin-named query (`balanceOf`, `ownerOf`, `hasRole`, ...) at every key the marking holds and at missing ones, against an oracle computed from the marking with OZ's semantics (`harness/src/oz.rs`). Every transition must fire. |
+| `conformance` | pflow-cel's conformance vectors v4 (sha256-pinned), all 600, in cw-multi-test (below). Then `ontology/cosmwasm.json` and this README's parity table are regenerated from the verdicts and must equal the committed ones. Also scripted scenarios no random walk reaches, replayed with the walks' checks (`conformance/tests/scenarios.rs`: AccessControlEnumerable's swap-and-pop when a member other than the last is revoked or renounces, pflow-rs's own script). |
 | `mutants` | Contracts broken on purpose (a clause off by one, `onlyOwner` opened, the wrong clause's OZ error, a receiver's answer read backwards, swap-and-pop forgetting a position (against the scenario), the permit digest changed; and three against the vectors): the tests must fail. A test that cannot fail checks nothing. |
 | `wasm` | Every contract builds to `wasm32-unknown-unknown` (`--locked`), is lowered for the CosmWasm VM (below) and passes `cosmwasm-check`. |
 | `wasm-parity` | The walks and the vectors again, against those `.wasm` files in cosmwasm-vm 3.0.11 (a receiver and `reply` played by the harness): every vector's verdict must be the one the manifest records from cw-multi-test. |
@@ -47,7 +47,7 @@ cosmwasm-vm's test instance, locally. Not on crates.io.
 | cw-storage-plus, cw-multi-test | 3.0.1 |
 | cosmwasm-check | 3.0.11 |
 | binaryen `wasm-opt` | version_133 |
-| pflow-rs | `80a055f` (main: standards v2.1, conformance v3, manifest 1.1; git rev in `Cargo.toml`) |
+| pflow-rs | `13d15fa` (main: standards v2.2, conformance v4, manifest 1.2; git rev in `Cargo.toml`) |
 
 Everything else is pinned by `Cargo.lock`, and every cargo call in the
 Makefile passes `--locked`.
@@ -95,22 +95,30 @@ tests/parity.rs      the walks
 | transition | one `ExecuteMsg` variant (`deny_unknown_fields`, as pflow refuses an unknown binding) and one `execute_<id>`. Its fields are the net's bindings, typed from the arcs and the guard: what the guard pins (ERC-20 `current`, AccessControlEnumerable's `index` and `moved`) is part of the message and checked, not derived. A batch arc's lists are `Vec<Uint256>`, applied entry by entry, their lengths checked. |
 | genesis parameters | `InstantiateMsg`. `string` and `uint8` ones (`name`, `decimals`, `baseURI`) are stored for the views. |
 | access modifier `onlyOwner` / `onlyRole(R)` | checked first: `owner` / `roles[R][caller]` as cw-storage-plus state, never an admin; `OwnableUnauthorizedAccount` / `AccessControlUnauthorizedAccount(account, neededRole)` when the net declares them. |
-| guard | one check per top-level `&&` clause, in OpenZeppelin's check order as the net writes it, with CEL's semantics (`false && error` is false, int64 arithmetic). The refusal is the first clause that does not hold, as pflow names it: its custom error from `Action.errors` with OZ's arguments (`ERC20InsufficientBalance(sender, balance, needed)`), else `GuardFailed { clause }`. |
+| guard | one check per top-level `&&` clause, in OpenZeppelin's check order as the net writes it, with CEL's semantics (`false && error` is false, int64 arithmetic). The refusal is the first clause that does not hold, as pflow names it: its custom error from `Action.errors` with OZ's arguments (`ERC20InsufficientBalance(sender, balance, needed)`), else `PflowGuardFalse { clause }`. |
 | `clock` binding | `env.block.time` in seconds. |
 | `view` binding | computed in the contract from its own state: ERC-4626 `maxWithdraw` / `maxRedeem`, ERC-5725 `vestedPayout` at the block time. |
 | `signature` binding (ERC-2612 `signer`) | the message carries `pubkey` and `signature`; `secp256k1_verify` over the EIP-712 digest of `Permit(owner, spender, value, nonces[owner], deadline)` gives the signer's address, `address(0)` for a malformed signature, an `s` above half the order, or one that does not verify; the guard requires `signer == owner` (`ERC2612InvalidSigner`). EIP-712 on Cosmos: `EIP712Domain(string name,string version,string chainId,string verifyingContract)`, addresses hashed as bech32 strings. |
 | `callback` binding | a `SubMsg` to the receiver's hook (`ReceiverMsg::OnErc721Received`, ...), settled in `reply`: accepted iff the receiver answers with an `accepted` attribute naming the hook. A receiver that is not a contract accepts (ERC-721/1155) or refuses (ERC-1363). Since pflow checks the whole guard before the effect, a later false clause or a failing arc waits for the receiver's answer, and the receiver's refusal wins. |
 | `verifier` binding (ZKPoll) | a **stub**: the proof is `sha256` over the public inputs, standing where a Groth16 verifier would be queried (`src/verifier.rs`). |
-| arcs | inputs, then outputs, with the firing rule's bounds (`Underflow`, `Overflow` at int64); token places check enablement and capacities (`InsufficientTokens`, `Inhibited`, `CapacityExceeded`). A value-less bool arc stores `isApproved`, which the message may leave out (`true`), as pflow reads it. |
-| event | `Event::new(<event>)` (`wasm-Transfer` on chain) with the net's `event_bindings` in the declared parameter order and a `seq`; `Action.emits` add events when their condition holds (ERC-5192 `Locked` on a locking `safeMint`); `Schema.genesis_events` are emitted by `instantiate` (`RoleAdminChanged`). |
+| arcs | inputs, then outputs, with the firing rule's bounds (`PflowUnderflow`, `PflowOverflow` at int64); token places check enablement and capacities (`PflowInsufficientTokens`, `PflowInhibited`, `PflowCapacityExceeded`). A value-less bool arc stores `isApproved`, which the message may leave out (`true`), as pflow reads it. |
+| event | `Event::new(<event>)` (`wasm-Transfer` on chain) with the net's `event_bindings` in the declared parameter order and nothing else (no sequence number: the chain orders events); `Action.emits` add events when their condition holds (ERC-5192 `Locked` on a locking `safeMint`); `Schema.genesis_events` are emitted by `instantiate` (`RoleAdminChanged`). A net that declares `RoleAdminChanged`, holds `roleAdmin` and emits it nowhere (`pflow/AccessControl`, `pflow/AccessControlEnumerable`, whose one role is `DEFAULT_ADMIN_ROLE`) emits `RoleAdminChanged(DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE)` at `instantiate`: the admin relation the deployment starts with. OpenZeppelin's AccessControl emits nothing there (its admin of `DEFAULT_ADMIN_ROLE` is implicit). |
 | declared views | `QueryMsg` variants: `Name {}`, `Symbol {}`, `Decimals {}`, `TokenUri { token_id }` (`concat($baseURI, tokenId)`, refused with `ERC721NonexistentToken` for an unminted token), `Uri { id }`. |
 | ERC-165 | `QueryMsg::SupportsInterface { interface_id }`: true iff the id (the Solidity interface id, `0x` and 8 hex digits, any case) is one of the net's `interfaces`, IERC165 included. CosmWasm has no ERC-165; the ids name the Solidity interfaces whose functions this contract's messages and queries stand for, so a client can ask either backend the same question. |
 | marking | `QueryMsg::Marking {}` (every place's non-zero entries), a point query per place, `QueryMsg::Model {}` (name, version, pflow CID). |
+| OpenZeppelin getters | beside the place queries, `QueryMsg` variants under OZ's names wherever the standard's net holds the data (`src/oz.rs`, pflow-solidity's rules): `BalanceOf`, `Allowance`, `TotalSupply`, `Owner`, `OwnerOf`, `GetApproved`, `IsApprovedForAll`, `HasRole`, `GetRoleAdmin`, `GetRoleMember`, `GetRoleMemberCount`, ERC-1155 `BalanceOf { account, id }` / `BalanceOfBatch` / `TotalSupply { id }`, ERC-4626 `TotalAssets` / `ConvertToShares` / `MaxWithdraw` / `MaxRedeem`. 1:1 with OZ's getter, including its behaviour on a missing key: `OwnerOf` / `GetApproved` of an unowned token is `ERC721NonexistentToken`, ERC-721 `BalanceOf` of `address(0)` (`""`) is `ERC721InvalidOwner`, `BalanceOfBatch` of lists of different lengths is `ERC1155InvalidArrayLength`, `GetRoleMember` past the count is OZ's out-of-bounds panic (`Panic(0x32)`). `Owner {}`, `TotalSupply {}` and `TotalAssets {}` are the place queries of the same name. `pflow/Combined`'s prefixed parts (`vestOwners`, `vaultTotalAssets`) get none; its unprefixed ERC-20 part gets the ERC-20 getters. |
 
-Every `ContractError` but `Std` starts its message with a tag,
-`[pflow:guard_false at=transfer clause=2] ERC20InsufficientBalance(...)`,
-because cw-multi-test 3 and a chain's tx log keep only the error's text; the
-harness reads the violation kind, the place and the custom error from it.
+The refusals that are pflow's own carry the error names every pflow backend
+uses (pflow-rs `docs/backends.md`): `PflowGuardFalse { clause }`,
+`PflowInsufficientTokens`, `PflowInhibited`, `PflowCapacityExceeded`,
+`PflowGuardError`, `PflowUnderflow`, `PflowOverflow`; a clause or access check
+the standard maps to an OpenZeppelin error raises OZ's name. Every
+`ContractError` but `Std` also starts its message with a tag naming the
+violation kind in the same spelling,
+`[pflow:PflowGuardFalse at=transfer clause=2] ERC20InsufficientBalance(...)`,
+because cw-multi-test 3 and a chain's tx log keep only the error's text (an
+inherent difference: the EVM keeps the revert data); the harness reads the
+violation kind, the place and the custom error from it.
 
 ## Parity with pflow-solidity and pflow-solana
 
@@ -125,40 +133,72 @@ pinned rev (`make manifest` regenerates the table).
 | # | standard | [Solidity](https://github.com/pflow-xyz/pflow-rs/blob/main/docs/solidity.md) | [Anchor](https://github.com/pflow-xyz/pflow-solana) | CosmWasm (this repo) | [CEL](https://github.com/pflow-xyz/pflow-rs/blob/main/docs/cel-validation.md) |
 |---|---|---|---|---|---|
 | 1 | `pflow/Ownable` | 2/2 · 10/10 | pending | 2/2 · 10/10 | 2/2 · 10/10 |
-| 2 | `pflow/AccessControl` | 3/3 · 10/10 | pending | 3/3 · 10/10 | 3/3 · 10/10 |
-| 3 | `pflow/AccessControlEnumerable` | 3/3 · 10/10 | pending | 3/3 · 10/10 | 3/3 · 10/10 |
-| 4 | `pflow/ERC20` | 8/8 · 25/25 | pending | 8/8 · 25/25 | 8/8 · 25/25 |
-| 5 | `pflow/ERC721` | 9/9 · 27/29 (2 n/a) | pending | 9/9 · 27/29 (2 n/a) | 9/9 · 29/29 |
-| 6 | `pflow/ERC1155` | 10/10 · 31/35 (4 n/a) | pending | 10/10 · 31/35 (4 n/a) | 10/10 · 35/35 |
-| 7 | `pflow/ERC2612` | 9/9 · 26/28 (2 n/a) | pending | 9/9 · 26/28 (2 n/a) | 9/9 · 28/28 |
-| 8 | `pflow/ERC1363` | 11/11 · 30/33 (3 n/a) | pending | 11/11 · 30/33 (3 n/a) | 11/11 · 33/33 |
-| 9 | `pflow/ERC4626` | 11/11 · 33/35 (2 n/a) | pending | 11/11 · 33/35 (2 n/a) | 11/11 · 35/35 |
-| 10 | `pflow/ERC4907` | 10/10 · 27/29 (2 n/a) | pending | 10/10 · 27/29 (2 n/a) | 10/10 · 29/29 |
-| 11 | `pflow/ERC5192` | 9/9 · 26/28 (2 n/a) | pending | 9/9 · 26/28 (2 n/a) | 9/9 · 28/28 |
-| 12 | `pflow/ERC5725` | 11/11 · 29/33 (4 n/a) | pending | 11/11 · 28/33 (5 n/a) | 11/11 · 33/33 |
-| 13 | `pflow/ZKPoll` | 6/6 · 25/26 (1 n/a) | pending | 6/6 · 26/26 | 6/6 · 26/26 |
-| 14 | `pflow/Combined` | 31/31 · 70/80 (10 n/a) | pending | 31/31 · 69/80 (11 n/a) | 31/31 · 80/80 |
+| 2 | `pflow/AccessControl` | 3/3 · 11/11 | pending | 3/3 · 11/11 | 3/3 · 11/11 |
+| 3 | `pflow/AccessControlEnumerable` | 3/3 · 11/11 | pending | 3/3 · 11/11 | 3/3 · 11/11 |
+| 4 | `pflow/ERC20` | 8/8 · 30/30 | pending | 8/8 · 30/30 | 8/8 · 30/30 |
+| 5 | `pflow/ERC721` | 9/9 · 38/40 (2 n/a) | pending | 9/9 · 38/40 (2 n/a) | 9/9 · 40/40 |
+| 6 | `pflow/ERC1155` | 10/10 · 42/46 (4 n/a) | pending | 10/10 · 41/46 (5 n/a) | 10/10 · 46/46 |
+| 7 | `pflow/ERC2612` | 9/9 · 33/35 (2 n/a) | pending | 9/9 · 32/35 (3 n/a) | 9/9 · 35/35 |
+| 8 | `pflow/ERC1363` | 11/11 · 42/45 (3 n/a) | pending | 11/11 · 42/45 (3 n/a) | 11/11 · 45/45 |
+| 9 | `pflow/ERC4626` | 11/11 · 41/43 (2 n/a) | pending | 11/11 · 41/43 (2 n/a) | 11/11 · 43/43 |
+| 10 | `pflow/ERC4907` | 10/10 · 37/39 (2 n/a) | pending | 10/10 · 37/39 (2 n/a) | 10/10 · 39/39 |
+| 11 | `pflow/ERC5192` | 9/9 · 37/39 (2 n/a) | pending | 9/9 · 37/39 (2 n/a) | 9/9 · 39/39 |
+| 12 | `pflow/ERC5725` | 11/11 · 35/39 (4 n/a) | pending | 11/11 · 34/39 (5 n/a) | 11/11 · 39/39 |
+| 13 | `pflow/ZKPoll` | 6/6 · 23/24 (1 n/a) | pending | 6/6 · 23/24 (1 n/a) | 6/6 · 24/24 |
+| 14 | `pflow/Combined` | 31/31 · 104/114 (10 n/a) | pending | 31/31 · 102/114 (12 n/a) | 31/31 · 114/114 |
 
 <!-- end parity table -->
 
-Where the CosmWasm column differs from Solidity's:
+Where the CosmWasm column differs from Solidity's, it is by the shared
+`not_a_call` classes each backend can express (pflow-rs `docs/backends.md`,
+rows 7 and 15):
 
-- `ERC5725/revoke/now-1000000000000` and its Combined twin: a block time of
+- `timestamp_range` (`ERC2612/permit/now-1000000000000`,
+  `ERC5725/revoke/now-1000000000000` and its Combined twin): a block time of
   10^12 seconds is past what a CosmWasm `Timestamp` (nanoseconds in a u64)
-  holds, so no chain gives the contract that clock: not a contract call.
-  The EVM's `uint256` timestamp can.
-- `ZKPoll/castVote/without-proofValid`: a message without its `proof` field
-  is refused as pflow refuses the firing (`missing_binding`, read as the
-  binding the proof stands for), so it agrees; pflow-solidity's ABI call
-  always carries the argument, so there it is not a call.
+  holds. The EVM's `uint256` timestamp (`vm.warp`) can.
+- `zero_caller` (`ERC1155/burn/guard_false-ERC1155InvalidSender` and its
+  Combined twin): no key signs for the empty address, so no CosmWasm message
+  has it as sender. Foundry's `vm.prank(address(0))` sends one.
+
+## One denominator
+
+Every backend counts against the same vectors (pflow-rs README, R3): per
+standard, its conformance vectors v4, how many this backend ran, how many
+agree and how many are known disagreements, and how many are no call here,
+by the shared `not_a_call` class (conformance v4's vocabulary; this
+backend's classes and why are in `conformance/skip.json`). From
+`ontology/cosmwasm.json`.
+
+<!-- denominator table: generated by `make manifest`, do not edit -->
+
+| # | standard | vectors | run | agree | disagree | not a call (by class) |
+|---|---|---:|---:|---:|---:|---|
+| 1 | `pflow/Ownable` | 10 | 10 | 10 | 0 | 0 |
+| 2 | `pflow/AccessControl` | 11 | 11 | 11 | 0 | 0 |
+| 3 | `pflow/AccessControlEnumerable` | 11 | 11 | 11 | 0 | 0 |
+| 4 | `pflow/ERC20` | 30 | 30 | 30 | 0 | 0 |
+| 5 | `pflow/ERC721` | 40 | 38 | 38 | 0 | 2 (`missing_binding` 2) |
+| 6 | `pflow/ERC1155` | 46 | 41 | 41 | 0 | 5 (`missing_binding` 4, `zero_caller` 1) |
+| 7 | `pflow/ERC2612` | 35 | 32 | 32 | 0 | 3 (`missing_binding` 2, `timestamp_range` 1) |
+| 8 | `pflow/ERC1363` | 45 | 42 | 42 | 0 | 3 (`missing_binding` 3) |
+| 9 | `pflow/ERC4626` | 43 | 41 | 41 | 0 | 2 (`missing_binding` 2) |
+| 10 | `pflow/ERC4907` | 39 | 37 | 37 | 0 | 2 (`missing_binding` 2) |
+| 11 | `pflow/ERC5192` | 39 | 37 | 37 | 0 | 2 (`missing_binding` 2) |
+| 12 | `pflow/ERC5725` | 39 | 34 | 34 | 0 | 5 (`missing_binding` 4, `timestamp_range` 1) |
+| 13 | `pflow/ZKPoll` | 24 | 23 | 23 | 0 | 1 (`missing_binding` 1) |
+| 14 | `pflow/Combined` | 114 | 102 | 102 | 0 | 12 (`missing_binding` 10, `timestamp_range` 1, `zero_caller` 1) |
+| | **all** | **526** | **489** | **489** | **0** | **37** |
+
+<!-- end denominator table -->
 
 ## Conformance with pflow-cel
 
-`conformance/testdata/conformance.json` is pflow-cel's vector file v3, byte
-for byte (pflow-rs `crates/pflow-cel/testdata`, go-pflow `cel/testdata`;
-sha256 `fc1d22bc…`, pinned by the test). A vector gives a net, a
-transition, bindings, `marking_in` and a proposed `marking_out`, and says
-whether that firing is valid, else the violation and, for a standard's
+`conformance/testdata/conformance.json` is pflow-cel's vector file v4, byte
+for byte (pflow-rs `crates/pflow-cel/testdata` at 13d15fa, go-pflow
+`cel/testdata`; sha256 `aa494f68…`, pinned by the test). A vector gives a
+net, a transition, bindings, `marking_in` and a proposed `marking_out`, and
+says whether that firing is valid, else the violation and, for a standard's
 refusal, the custom error OpenZeppelin raises. `make conformance` runs every
 vector of every net the generator compiles (`harness/src/vectors.rs`):
 
@@ -170,25 +210,36 @@ vector of every net the generator compiles (`harness/src/vectors.rs`):
 2. The transition is executed as the JSON message a client sends: the
    bindings as its fields, `caller` as the sender, the block time at the
    vector's `now`, a permit signed by the vector's `signer`, a receiver
-   contract at the callback's account answering as the vector says.
+   contract at the callback's account (never the caller, in v4) answering
+   as the vector says.
 3. The contract's verdict must be the vector's: valid and then reporting
    `marking_out` (a tampered `marking_out` must differ where the vector
    says), or refused with the same violation kind at the same place,
-   binding or transition, and the same OpenZeppelin error.
+   binding or transition, and the same OpenZeppelin error, the v4
+   per-clause refusals (`<Name>/<t>/clause-<n>-<Error>`) included.
 
-All 485 vectors are accounted for: 457 run, **417 agree, 0 disagree, 40
+A vector some backend cannot send carries `not_a_call`, the classes of the
+file's shared vocabulary that apply to it. This backend cannot express
+`missing_binding`, `zero_caller`, `malformed_marking`, `timestamp_range` and
+`negative_uint` (`vectors::NOT_A_CALL`, each with why in `skip.json`); a
+vector carrying one is not run and is recorded as `not_a_contract_call`
+with that class. `field_omitted` it can (an omitted struct field is its
+zero, as the vector means). A vector the runner finds it cannot send that
+carries none of those classes is a failure.
+
+All 600 vectors are accounted for: 572 run, **528 agree, 0 disagree, 44
 are not a contract call**; 28 belong to four example nets the generator
-refuses. `conformance/skip.json` lists every one of the 40 and the four
-nets, each with its reason, and the test requires the list to be exactly
-what happens:
+refuses. `conformance/skip.json` lists every one of the 44 (by class) and
+the four nets (with the generator's error), and the test requires the list
+to be exactly what happens:
 
 | | vectors | why |
 |---|---|---|
-| not a call: a binding the contract computes, left out | 30 | `receiverAccepted`, `now`, `maxWithdraw`, `vestedAmount`, ...: no message can withhold what the contract computes itself (pflow-solidity classes these the same) |
-| not a call: block time past a `Timestamp` | 3 | `now = 10^12` (above) |
-| not a call: malformed marking | 4 | a negative balance, an unknown place, a non-canonical key: no contract storage holds them |
-| not a call: a message field left out | 2 | a transfer without `to`, an approve without `spender`: every message of the transition has the field |
-| not a call: a negative `uint256` | 1 | |
+| not a call: `missing_binding` | 34 | `without-receiverAccepted`, `without-now`, `without-maxWithdraw`, ...: no message can withhold a binding the contract computes itself or leave out a field of its variant |
+| not a call: `malformed_marking` | 4 | a negative balance, an unknown place, a non-canonical key: no contract storage holds them |
+| not a call: `timestamp_range` | 3 | `now = 10^12` (above) |
+| not a call: `zero_caller` | 2 | the empty address as sender (above) |
+| not a call: `negative_uint` | 1 | a negative integer where the message has a `Uint256` |
 | net refused: pflow-cel Shop | 22 | string-keyed map, signed `int` place, string literals, `len()` |
 | net refused: bitwrap ZKPoll | 4 | `weight` is both a uint256 and a bool |
 | net refused: bitwrap ERC5725 | 1 | `VestingSchedule` has no struct declaration in that net |
@@ -210,12 +261,14 @@ sha256. For each standard: every place (`cosmwasm.state_item`), transition
 (`cosmwasm.event`) the contract realizes, read off the generator's IR, and
 (1.2) every arc as its storage update (`cosmwasm.statement`), every role as
 the id literal the contract writes (`cosmwasm.constant`) and every view and
-ERC-165 interface as its `QueryMsg` variant (`cosmwasm.query`); an event a
+ERC-165 interface as its `QueryMsg` variant (`cosmwasm.query`), and every
+OpenZeppelin-named query on each place it reads (`cosmwasm.query`, the text
+OZ's function); an event a
 transition emits that the standard does not declare is an extra on the
-transition; the gaps with reasons (the constraints, which are checked by the
-vectors and not on chain, and a declared event no transition emits); and
-every vector's verdict, from the contract on cw-multi-test (and the same in
-cosmwasm-vm). The conformance test regenerates it and fails on
+transition; the gaps with reasons (only the constraints, which are checked
+by the vectors and not on chain); and every vector's verdict, from the
+contract on cw-multi-test (and the same in cosmwasm-vm), a
+`not_a_contract_call` row naming its `not_a_call` class. The conformance test regenerates it and fails on
 any difference; `make manifest` rewrites it.
 
 ## Examples
@@ -223,7 +276,7 @@ any difference; `make manifest` rewrites it.
 `examples/` holds go-pflow's and bitwrap's ERC nets as pflow-rs pins them
 (`crates/pflow-tokenmodel/tests/fixtures/erc/`), `tickets` (this repo's net
 with token places: weighted, read and inhibitor arcs) and `cel-gate`
-(pflow-cel's Gate, the `schema` of its v3 vectors, capacities included).
+(pflow-cel's Gate, the `schema` of its vectors, capacities included).
 They are generated and walked like the standards. They are models as their
 authors wrote them, faults included (go-pflow's ERC-721 breaks its own
 `ownership` constraint; ERC-20 `approve` takes `owner` as a parameter): the

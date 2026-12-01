@@ -1425,6 +1425,34 @@ pub fn build(schema: &Schema) -> Result<Ir, Error> {
         for e in &schema.genesis_events {
             genesis_events.push(emit_ir(&mut t, schema, e)?);
         }
+        // OpenZeppelin's `RoleAdminChanged`, which standards v2.1 emits at
+        // genesis (`Schema.genesis_events`) for each role the deployment
+        // gives an admin. A net that declares the event, holds the
+        // `roleAdmin` place and emits it nowhere (`pflow/AccessControl`,
+        // `pflow/AccessControlEnumerable`: their only role is
+        // `DEFAULT_ADMIN_ROLE`) states its one admin relation at
+        // instantiate instead, `DEFAULT_ADMIN_ROLE` administering itself,
+        // so the event the standard declares is one the contract emits.
+        let emitted = schema.genesis_events.iter().any(|e| e.event == RAC)
+            || schema
+                .actions
+                .iter()
+                .any(|a| a.event_id == RAC || a.emits.iter().any(|e| e.event == RAC));
+        if !emitted
+            && schema.event_by_id(RAC).is_some()
+            && by_id.contains_key("roleAdmin")
+            && schema.roles.iter().any(|r| r.name == "DEFAULT_ADMIN_ROLE")
+        {
+            let e = pflow_tokenmodel::schema::Emit {
+                event: RAC.into(),
+                bindings: ["role", "previousAdminRole", "newAdminRole"]
+                    .iter()
+                    .map(|p| (p.to_string(), "DEFAULT_ADMIN_ROLE".to_string()))
+                    .collect(),
+                when: String::new(),
+            };
+            genesis_events.push(emit_ir(&mut t, schema, &e)?);
+        }
         if !t.params.is_empty() {
             return Err(Error::Type(format!(
                 "genesis events read {:?}, which no deployment binds",
@@ -1566,6 +1594,9 @@ fn clause_err(
         args,
     })
 }
+
+/// OpenZeppelin AccessControl's role-admin event.
+const RAC: &str = "RoleAdminChanged";
 
 /// An emission (`Action.emits`, `Schema.genesis_events`), its attributes
 /// in the declared event's parameter order.

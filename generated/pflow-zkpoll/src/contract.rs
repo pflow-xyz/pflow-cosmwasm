@@ -15,7 +15,7 @@ use crate::state::{
     load_nullifiers, load_owner, load_poll_config, load_registry_slots, load_tallies,
     load_voter_registry, read_nullifiers, read_poll_config, read_voter_registry, store_nullifiers,
     store_owner, store_poll_config, store_registry_slots, store_tallies, store_voter_registry,
-    uint_key, NULLIFIERS, OWNER, POLL_CONFIG, REGISTRY_SLOTS, SEQ, TALLIES, VOTER_REGISTRY,
+    uint_key, NULLIFIERS, OWNER, POLL_CONFIG, REGISTRY_SLOTS, TALLIES, VOTER_REGISTRY,
 };
 use crate::verifier;
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
@@ -29,7 +29,6 @@ pub fn instantiate(
     _info: MessageInfo,
     mut msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     msg.initial_owner = pflow::valid_addr(deps.api, "initialOwner", msg.initial_owner)?;
     store_owner(deps.storage, msg.initial_owner.clone())?;
     Ok(Response::new()
@@ -64,7 +63,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -114,7 +113,7 @@ pub fn execute_transfer_ownership(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "transferOwnership".into(),
             detail,
         });
@@ -126,13 +125,10 @@ pub fn execute_transfer_ownership(
     // owner = newOwner
     store_owner(deps.storage, new_owner.clone())?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "transferOwnership")
         .add_event(
             Event::new("OwnershipTransferred")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("previousOwner", caller.clone())
                 .add_attribute("newOwner", new_owner.clone()),
         );
@@ -159,13 +155,10 @@ pub fn execute_renounce_ownership(
     // owner = zero
     store_owner(deps.storage, String::new())?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "renounceOwnership")
         .add_event(
             Event::new("OwnershipTransferred")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("previousOwner", caller.clone())
                 .add_attribute("newOwner", String::new()),
         );
@@ -208,7 +201,7 @@ pub fn execute_create_poll(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "createPoll".into(),
             detail,
         });
@@ -223,15 +216,9 @@ pub fn execute_create_poll(
     )?;
     store_poll_config(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "createPoll")
-        .add_event(
-            Event::new("PollCreated")
-                .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller.clone()),
-        );
+        .add_event(Event::new("PollCreated").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -298,7 +285,7 @@ pub fn execute_register_voter(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "registerVoter".into(),
             detail,
         });
@@ -320,13 +307,10 @@ pub fn execute_register_voter(
     )?;
     store_voter_registry(deps.storage, commitment, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "registerVoter")
         .add_event(
             Event::new("VoterRegistered")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("commitment", commitment.to_string())
                 .add_attribute("weight", weight.to_string()),
         );
@@ -350,7 +334,7 @@ pub fn execute_cast_vote(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_registry_slots(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "castVote".into(),
             state: "registrySlots".into(),
         });
@@ -414,7 +398,7 @@ pub fn execute_cast_vote(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "castVote".into(),
             detail,
         });
@@ -434,13 +418,10 @@ pub fn execute_cast_vote(
     let v = pflow::credit("tallies", load_tallies(deps.storage, choice)?, weight)?;
     store_tallies(deps.storage, choice, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "castVote")
         .add_event(
             Event::new("VoteCast")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("nullifier", nullifier.to_string())
                 .add_attribute("choice", choice.to_string()),
         );
@@ -483,7 +464,7 @@ pub fn execute_close_poll(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "closePoll".into(),
             detail,
         });
@@ -498,15 +479,9 @@ pub fn execute_close_poll(
     )?;
     store_poll_config(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "closePoll")
-        .add_event(
-            Event::new("PollClosed")
-                .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller.clone()),
-        );
+        .add_event(Event::new("PollClosed").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 

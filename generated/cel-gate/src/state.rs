@@ -4,9 +4,6 @@
 use cosmwasm_std::{StdResult, Storage, Uint256};
 use cw_storage_plus::Item;
 
-/// Events emitted so far; each event carries its number as `seq`.
-pub const SEQ: Item<u64> = Item::new("pflow:seq");
-
 /// `ready` (token place, capacity 3).
 pub const READY: Item<Uint256> = Item::new("ready");
 

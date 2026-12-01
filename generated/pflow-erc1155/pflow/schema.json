@@ -91,7 +91,8 @@
           "name": "receiverAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector"
+          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector",
+          "receiver": "to"
         }
       ],
       "errors": [
@@ -152,7 +153,8 @@
           "name": "receiverAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector"
+          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector",
+          "receiver": "to"
         }
       ],
       "errors": [
@@ -231,7 +233,8 @@
           "name": "receiverAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector"
+          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155Received(caller, from, id, value, data) == IERC1155Receiver.onERC1155Received.selector",
+          "receiver": "to"
         }
       ],
       "errors": [
@@ -268,7 +271,8 @@
           "name": "receiverAccepted",
           "type": "bool",
           "source": "callback",
-          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector"
+          "call": "to.code.length == 0 || IERC1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data) == IERC1155Receiver.onERC1155BatchReceived.selector",
+          "receiver": "to"
         }
       ],
       "errors": [

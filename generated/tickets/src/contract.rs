@@ -13,7 +13,7 @@ use crate::msg::{
 use crate::pflow;
 use crate::state::{
     load_held, load_open, load_paused, load_seats, load_sold, read_held, store_held, store_open,
-    store_paused, store_seats, store_sold, HELD, OPEN, PAUSED, SEATS, SEQ, SOLD,
+    store_paused, store_seats, store_sold, HELD, OPEN, PAUSED, SEATS, SOLD,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
@@ -26,7 +26,6 @@ pub fn instantiate(
     _info: MessageInfo,
     _msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     store_seats(deps.storage, Uint256::from(4u128))?;
     store_open(deps.storage, Uint256::from(1u128))?;
     Ok(Response::new()
@@ -52,7 +51,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -65,19 +64,19 @@ pub fn execute_buy(deps: DepsMut, _env: Env, info: MessageInfo) -> Result<Respon
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_seats(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "buy".into(),
             state: "seats".into(),
         });
     }
     if load_open(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "buy".into(),
             state: "open".into(),
         });
     }
     if load_paused(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::Inhibited {
+        return Err(ContractError::PflowInhibited {
             action: "buy".into(),
             state: "paused".into(),
         });
@@ -102,13 +101,9 @@ pub fn execute_buy(deps: DepsMut, _env: Env, info: MessageInfo) -> Result<Respon
     )?;
     store_held(deps.storage, &caller, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
-    let response = Response::new().add_attribute("action", "buy").add_event(
-        Event::new("Buy")
-            .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller.clone()),
-    );
+    let response = Response::new()
+        .add_attribute("action", "buy")
+        .add_event(Event::new("Buy").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -122,19 +117,19 @@ pub fn execute_buy_pair(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_seats(deps.storage)? < Uint256::from(2u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "buyPair".into(),
             state: "seats".into(),
         });
     }
     if load_open(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "buyPair".into(),
             state: "open".into(),
         });
     }
     if load_paused(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::Inhibited {
+        return Err(ContractError::PflowInhibited {
             action: "buyPair".into(),
             state: "paused".into(),
         });
@@ -159,15 +154,9 @@ pub fn execute_buy_pair(
     )?;
     store_held(deps.storage, &caller, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "buyPair")
-        .add_event(
-            Event::new("BuyPair")
-                .add_attribute("seq", seq.to_string())
-                .add_attribute("caller", caller.clone()),
-        );
+        .add_event(Event::new("BuyPair").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -181,13 +170,13 @@ pub fn execute_refund(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_sold(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "refund".into(),
             state: "sold".into(),
         });
     }
     if load_paused(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::Inhibited {
+        return Err(ContractError::PflowInhibited {
             action: "refund".into(),
             state: "paused".into(),
         });
@@ -210,13 +199,9 @@ pub fn execute_refund(
     let v = pflow::credit("seats", load_seats(deps.storage)?, Uint256::from(1u128))?;
     store_seats(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
-    let response = Response::new().add_attribute("action", "refund").add_event(
-        Event::new("Refund")
-            .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller.clone()),
-    );
+    let response = Response::new()
+        .add_attribute("action", "refund")
+        .add_event(Event::new("Refund").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -230,7 +215,7 @@ pub fn execute_pause(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_paused(deps.storage)? >= Uint256::from(1u128) {
-        return Err(ContractError::Inhibited {
+        return Err(ContractError::PflowInhibited {
             action: "pause".into(),
             state: "paused".into(),
         });
@@ -243,13 +228,9 @@ pub fn execute_pause(
     let v = pflow::credit("paused", load_paused(deps.storage)?, Uint256::from(1u128))?;
     store_paused(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
-    let response = Response::new().add_attribute("action", "pause").add_event(
-        Event::new("Pause")
-            .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller.clone()),
-    );
+    let response = Response::new()
+        .add_attribute("action", "pause")
+        .add_event(Event::new("Pause").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -263,7 +244,7 @@ pub fn execute_resume(
 
     // Enabled: every input place holds its arc's weight (an inhibitor place less).
     if load_paused(deps.storage)? < Uint256::from(1u128) {
-        return Err(ContractError::InsufficientTokens {
+        return Err(ContractError::PflowInsufficientTokens {
             action: "resume".into(),
             state: "paused".into(),
         });
@@ -274,13 +255,9 @@ pub fn execute_resume(
     let v = pflow::debit("paused", load_paused(deps.storage)?, Uint256::from(1u128))?;
     store_paused(deps.storage, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
-    let response = Response::new().add_attribute("action", "resume").add_event(
-        Event::new("Resume")
-            .add_attribute("seq", seq.to_string())
-            .add_attribute("caller", caller.clone()),
-    );
+    let response = Response::new()
+        .add_attribute("action", "resume")
+        .add_event(Event::new("Resume").add_attribute("caller", caller.clone()));
     Ok(response)
 }
 
@@ -334,7 +311,7 @@ pub fn execute_give(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "give".into(),
             detail,
         });
@@ -352,11 +329,8 @@ pub fn execute_give(
     let v = pflow::credit("held", load_held(deps.storage, &to)?, Uint256::from(1u128))?;
     store_held(deps.storage, &to, v)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new().add_attribute("action", "give").add_event(
         Event::new("Give")
-            .add_attribute("seq", seq.to_string())
             .add_attribute("caller", caller.clone())
             .add_attribute("to", to.clone()),
     );

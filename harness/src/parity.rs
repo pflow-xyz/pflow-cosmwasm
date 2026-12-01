@@ -7,7 +7,9 @@
 //!   place, binding or transition;
 //! - the same marking after every step (the `Marking {}` query against the
 //!   Runtime's);
-//! - on a firing, the transition's event, its `seq` and its attributes.
+//! - on a firing, the transition's event and its attributes, exactly
+//!   (an attribute the standard does not name, such as a sequence number,
+//!   is an error).
 //!
 //! Declared bindings are fired on the reference at the value the contract
 //! computes ([`crate::bridge::prepare`] in [`Mode::Parity`]): the walk's
@@ -154,7 +156,6 @@ fn check_event(
     before: &Marking,
     action: &str,
     tx: &Tx,
-    seq: u64,
     events: &[Event],
     addrs: &mut Addrs,
 ) -> Result<(), String> {
@@ -164,8 +165,21 @@ fn check_event(
         return Err(format!("no {ty} event in {events:?}"));
     };
     let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-    if get("seq") != Some(seq.to_string()) {
-        return Err(format!("{ty}: seq {:?}, want {seq}", get("seq")));
+    // The attributes the event may carry: the standard's, and the one
+    // wasmd adds to every contract event.
+    let named: Vec<String> = match &a.event_attrs {
+        Some(list) => list.iter().map(|(n, _)| n.clone()).collect(),
+        None => std::iter::once("caller".to_string())
+            .chain(a.params.iter().map(|p| p.name.clone()))
+            .collect(),
+    };
+    if let Some((k, _)) = attrs
+        .iter()
+        .find(|(k, _)| k != "_contract_address" && !named.contains(k))
+    {
+        return Err(format!(
+            "{ty}: attribute {k:?}, which the standard does not name"
+        ));
     }
     let want: Vec<(String, String)> = match &a.event_attrs {
         Some(list) => list
@@ -220,7 +234,7 @@ fn check_event(
         .entry("caller".to_string())
         .or_insert_with(|| Value::String(addrs.to_hex(&tx.sender)));
     for e in &a.emits {
-        check_emit(schema, before, &bindings, e, events, Some(seq), addrs)?;
+        check_emit(schema, before, &bindings, e, events, addrs)?;
     }
     Ok(())
 }
@@ -242,7 +256,6 @@ pub fn check_emit(
     b: &Bindings,
     e: &EmitIr,
     events: &[Event],
-    seq: Option<u64>,
     addrs: &mut Addrs,
 ) -> Result<(), String> {
     let ty = format!("wasm-{}", e.event);
@@ -262,10 +275,13 @@ pub fn check_emit(
         return Err(format!("{ty} emitted, but its condition does not hold"));
     }
     let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-    if let Some(seq) = seq {
-        if get("seq") != Some(seq.to_string()) {
-            return Err(format!("{ty}: seq {:?}, want {seq}", get("seq")));
-        }
+    if let Some((k, _)) = attrs
+        .iter()
+        .find(|(k, _)| k != "_contract_address" && !e.attrs.iter().any(|(n, _, _)| n == k))
+    {
+        return Err(format!(
+            "{ty}: attribute {k:?}, which the standard does not name"
+        ));
     }
     for (name, x, _) in &e.attrs {
         let want = rendered(&eval_value(x, schema, m, b)?, addrs);
@@ -276,8 +292,8 @@ pub fn check_emit(
     Ok(())
 }
 
-/// The deployment's events, the declared views over the marking `m`, and
-/// `supportsInterface`.
+/// The deployment's events, the declared views over the marking `m`,
+/// `supportsInterface`, and the OpenZeppelin-named queries (`oz`).
 pub fn check_deployment<C: Chain>(
     ir: &Ir,
     schema: &Schema,
@@ -289,7 +305,7 @@ pub fn check_deployment<C: Chain>(
     if genesis {
         let ev = chain.genesis_events();
         for e in &ir.genesis_events {
-            check_emit(schema, m, &Bindings::new(), e, &ev, None, addrs)?;
+            check_emit(schema, m, &Bindings::new(), e, &ev, addrs)?;
         }
     }
     let args = walk::genesis_args();
@@ -364,7 +380,7 @@ pub fn check_deployment<C: Chain>(
             }
         }
     }
-    Ok(())
+    crate::oz::check(ir, chain, m, addrs)
 }
 
 /// One walk: `seed`, `steps` steps, every step on `focus` half the time.
@@ -411,7 +427,6 @@ fn walk_once<C: Chain>(
     }
     let actions: Vec<String> = ir.actions.iter().map(|a| a.id.clone()).collect();
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut seq = 0u64;
     let steps = script.map_or(steps, <[_]>::len);
     for step in 0..steps {
         let (t, b, time) = match script {
@@ -461,11 +476,8 @@ fn walk_once<C: Chain>(
         let tally = report.per_action.entry(t.clone()).or_default();
         match (&want, &got) {
             (Ok(()), Ok(events)) => {
-                seq += 1;
                 tally.fired += 1;
-                if let Err(e) =
-                    check_event(ir, &rt.schema, &before, &t, &tx, seq, events, &mut addrs)
-                {
+                if let Err(e) = check_event(ir, &rt.schema, &before, &t, &tx, events, &mut addrs) {
                     panic!("{}\n  event: {e}", ctx());
                 }
             }

@@ -1,5 +1,5 @@
 {
-  "about": "Every vector of testdata/conformance.json that tests/conformance.rs does not check as agreeing, each with its reason, and every net the generator refuses. nets: the generator refuses the net, with `error`; the test requires it still does. vectors, kind not_a_call: no message can say what the vector says (it leaves out a binding the contract computes itself, or a field every message of the transition has; a negative integer for a uint256 field; a block time past a chain timestamp; a malformed marking no storage holds); the manifest records it as not_a_contract_call. kind known_disagreement: the contract computes a binding the vector gives otherwise, and that changes pflow's verdict. The test requires this list to be exactly what happens: a vector that starts agreeing fails until its entry goes.",
+  "about": "Every vector of testdata/conformance.json (v4) that tests/conformance.rs does not check as agreeing, and every net the generator refuses. nets: the generator refuses the net, with `error`; the test requires it still does. not_a_call_classes: the classes of the file's shared `not_a_call` vocabulary no CosmWasm message can express, each with why (harness `vectors::NOT_A_CALL`; `field_omitted` is expressible: an omitted struct field is its zero). vectors, kind not_a_call: the vector carries one of those classes, `class` the first it carries; it is not run, and the manifest records it as not_a_contract_call with that class. kind known_disagreement: the contract computes a binding the vector gives otherwise, and that changes pflow's verdict. The test requires this list to be exactly what happens: a vector that starts agreeing fails until its entry goes.",
   "nets": {
     "bitwrap/ERC4626": {
       "error": "guard: \"assets > 0 && assets <= maxWithdraw(owner) && receiver != address(0)\": function maxWithdraw() is not translated",
@@ -18,206 +18,233 @@
       "reason": "a string-keyed map (tags), a signed int place (ledger), string literals and len(): this backend stores uint256, address, bytes32, bool and declared structs"
     }
   },
+  "not_a_call_classes": {
+    "missing_binding": "a message carries every field of its variant, and the contract computes its declared bindings itself (a receiver's answer, a view, the block time, a permit's signer)",
+    "zero_caller": "the sender of a CosmWasm message is the address of a key that signed it; no key has the empty address",
+    "malformed_marking": "no contract storage holds the marking (an unknown place, a negative count, a non-canonical key, a value of the wrong type)",
+    "timestamp_range": "a block time is a Timestamp, u64 nanoseconds: at most 18446744073 seconds",
+    "negative_uint": "a Uint256 field does not parse a negative integer"
+  },
   "vectors": {
+    "Combined/tokenBurn/guard_false-ERC1155InvalidSender": {
+      "kind": "not_a_call",
+      "net": "pflow/Combined",
+      "class": "zero_caller"
+    },
     "Combined/tokenMint/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/tokenMintBatch/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/tokenSafeBatchTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/tokenSafeTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/vaultRedeem/without-maxRedeem": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `maxRedeem`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/vaultWithdraw/without-maxWithdraw": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `maxWithdraw`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/vestClaim/without-vestedAmount": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `vestedAmount`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/vestRevoke/now-1000000000000": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "block time 1000000000000 is past what a chain's timestamp holds"
+      "class": "timestamp_range"
     },
     "Combined/vestRevoke/without-now": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `now`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/vestRevoke/without-vestedAmount": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `vestedAmount`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "Combined/vestSafeTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/Combined",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
+    },
+    "ERC1155/burn/guard_false-ERC1155InvalidSender": {
+      "kind": "not_a_call",
+      "net": "pflow/ERC1155",
+      "class": "zero_caller"
     },
     "ERC1155/mint/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC1155",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC1155/mintBatch/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC1155",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC1155/safeBatchTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC1155",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC1155/safeTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC1155",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC1363/approveAndCall/without-spenderAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC1363",
-      "reason": "the vector leaves out `spenderAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC1363/transferAndCall/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC1363",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC1363/transferFromAndCall/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC1363",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC2612/permit/now-1000000000000": {
       "kind": "not_a_call",
       "net": "pflow/ERC2612",
-      "reason": "block time 1000000000000 is past what a chain's timestamp holds"
+      "class": "timestamp_range"
     },
     "ERC2612/permit/without-now": {
       "kind": "not_a_call",
       "net": "pflow/ERC2612",
-      "reason": "the vector leaves out `now`, which the contract computes itself"
+      "class": "missing_binding"
+    },
+    "ERC2612/permit/without-signer": {
+      "kind": "not_a_call",
+      "net": "pflow/ERC2612",
+      "class": "missing_binding"
     },
     "ERC4626/redeem/without-maxRedeem": {
       "kind": "not_a_call",
       "net": "pflow/ERC4626",
-      "reason": "the vector leaves out `maxRedeem`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC4626/withdraw/without-maxWithdraw": {
       "kind": "not_a_call",
       "net": "pflow/ERC4626",
-      "reason": "the vector leaves out `maxWithdraw`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC4907/safeMint/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC4907",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC4907/safeTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC4907",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC5192/safeMint/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC5192",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC5192/safeTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC5192",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC5725/claim/without-vestedAmount": {
       "kind": "not_a_call",
       "net": "pflow/ERC5725",
-      "reason": "the vector leaves out `vestedAmount`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC5725/revoke/now-1000000000000": {
       "kind": "not_a_call",
       "net": "pflow/ERC5725",
-      "reason": "block time 1000000000000 is past what a chain's timestamp holds"
+      "class": "timestamp_range"
     },
     "ERC5725/revoke/without-now": {
       "kind": "not_a_call",
       "net": "pflow/ERC5725",
-      "reason": "the vector leaves out `now`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC5725/revoke/without-vestedAmount": {
       "kind": "not_a_call",
       "net": "pflow/ERC5725",
-      "reason": "the vector leaves out `vestedAmount`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC5725/safeTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC5725",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC721/safeMint/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC721",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
     },
     "ERC721/safeTransferFrom/without-receiverAccepted": {
       "kind": "not_a_call",
       "net": "pflow/ERC721",
-      "reason": "the vector leaves out `receiverAccepted`, which the contract computes itself"
+      "class": "missing_binding"
+    },
+    "ZKPoll/castVote/without-proofValid": {
+      "kind": "not_a_call",
+      "net": "pflow/ZKPoll",
+      "class": "missing_binding"
     },
     "erc20-approve-missing-key": {
       "kind": "not_a_call",
       "net": "go-pflow/ERC20Token",
-      "reason": "the vector leaves out `spender`, a field of every approve message"
+      "class": "missing_binding"
     },
     "erc20-negative-balance-in": {
       "kind": "not_a_call",
       "net": "go-pflow/ERC20Token",
-      "reason": "the vector's marking is malformed: no contract storage holds it"
+      "class": "malformed_marking"
     },
     "erc20-transfer-missing-to": {
       "kind": "not_a_call",
       "net": "go-pflow/ERC20Token",
-      "reason": "the vector leaves out `to`, a field of every transfer message"
+      "class": "missing_binding"
     },
     "erc20-transfer-negative-amount": {
       "kind": "not_a_call",
       "net": "go-pflow/ERC20Token",
-      "reason": "a negative integer where the message has a uint256"
+      "class": "negative_uint"
     },
     "erc20-unknown-place-out": {
       "kind": "not_a_call",
       "net": "go-pflow/ERC20Token",
-      "reason": "the vector's marking is malformed: no contract storage holds it"
+      "class": "malformed_marking"
     },
     "erc721-noncanonical-key": {
       "kind": "not_a_call",
       "net": "bitwrap/ERC721",
-      "reason": "the vector's marking is malformed: no contract storage holds it"
+      "class": "malformed_marking"
     },
     "gate-negative-tokens": {
       "kind": "not_a_call",
       "net": "pflow-cel/Gate",
-      "reason": "the vector's marking is malformed: no contract storage holds it"
+      "class": "malformed_marking"
     }
   }
 }

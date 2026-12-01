@@ -1,7 +1,8 @@
 //! A contract's refusal as a pflow violation kind.
 //!
-//! Every `ContractError` but `Std` starts with `[pflow:<kind> at=<x> ...]`
-//! (`<kind>` a `firing::Kind` name). A message the contract cannot read
+//! Every `ContractError` but `Std` starts with `[pflow:<Kind> at=<x> ...]`,
+//! `<Kind>` a `firing::Kind` in the converged spelling (`PflowGuardFalse`
+//! for `guard_false`: [`kind_of`]). A message the contract cannot read
 //! fails in serde before the contract runs; its text names the field.
 
 use pflow_cosmwasm::snake;
@@ -24,6 +25,26 @@ fn between<'a>(t: &'a str, open: &str, close: char) -> Option<&'a str> {
     Some(&t[i..j])
 }
 
+/// The `firing::Kind` name of a tag's converged spelling:
+/// `PflowGuardFalse` is `guard_false`. A tag without the prefix is kept.
+pub fn kind_of(tag: &str) -> String {
+    let Some(camel) = tag.strip_prefix("Pflow") else {
+        return tag.to_string();
+    };
+    let mut out = String::new();
+    for (i, c) in camel.chars().enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Reads a contract error's text.
 pub fn refusal(text: &str) -> Refusal {
     let last = |k: &str| Refusal {
@@ -35,7 +56,7 @@ pub fn refusal(text: &str) -> Refusal {
     };
     if let Some(tag) = between(text, "[pflow:", ']') {
         let mut parts = tag.split(' ');
-        let kind = parts.next().unwrap_or_default().to_string();
+        let kind = kind_of(parts.next().unwrap_or_default());
         let mut at = String::new();
         let mut clause = None;
         for p in parts {
@@ -116,4 +137,34 @@ pub fn unsendable(msg: &serde_json::Value, text: &str) -> bool {
         }
     }
     negative(msg) && text.contains("u256")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converged_kinds() {
+        for (tag, kind) in [
+            ("PflowGuardFalse", "guard_false"),
+            ("PflowInsufficientTokens", "insufficient_tokens"),
+            ("PflowInhibited", "inhibited"),
+            ("PflowCapacityExceeded", "capacity_exceeded"),
+            ("PflowGuardError", "guard_error"),
+            ("PflowUnderflow", "underflow"),
+            ("PflowOverflow", "overflow"),
+            ("PflowMalformedBindings", "malformed_bindings"),
+            ("PflowUnauthorized", "unauthorized"),
+        ] {
+            assert_eq!(kind_of(tag), kind);
+        }
+        let r = refusal(
+            "[pflow:PflowGuardFalse at=transfer clause=2] ERC20InsufficientBalance(a, 1, 2)",
+        );
+        assert_eq!(
+            (r.kind.as_str(), r.at.as_str(), r.clause),
+            ("guard_false", "transfer", Some(2))
+        );
+        assert_eq!(r.oz.as_deref(), Some("ERC20InsufficientBalance"));
+    }
 }

@@ -17,6 +17,8 @@ MUTANTS=(
   "pflow-cosmwasm-conformance|conformance|generated/go-pflow-erc20/src/contract.rs|s/\/\/ 1: balances\[from\] >= amount\n    match pflow::clause\(pflow::ge\(/\/\/ 1: balances[from] >= amount\n    match pflow::clause(pflow::gt(/|transfer guard off by one, against the conformance vectors"
   "pflow-cosmwasm-conformance|conformance|generated/cel-gate/src/contract.rs|s/load_lock\(deps\.storage\)\? >= Uint256::from\(1u128\)/load_lock(deps.storage)? > Uint256::from(1u128)/|inhibitor arc misread, against the conformance vectors"
   "pflow-cosmwasm-conformance|conformance|generated/pflow-erc4626/src/contract.rs|s/map_or\(1, /map_or(2, /|ERC-4626's first clause names the wrong error, against the conformance vectors"
+  "pflow-erc721|parity|generated/pflow-erc721/src/contract.rs|s/if o\.is_empty\(\) \{/if false \&\& o.is_empty() {/|OZ ownerOf answers address(0) for a token no one owns (no ERC721NonexistentToken)"
+  "pflow-accesscontrolenumerable|parity|generated/pflow-accesscontrolenumerable/src/contract.rs|s/index \+ Uint256::one\(\)/index/|OZ getRoleMember reads the net's 1-based slot as 0-based"
 )
 
 failed=0

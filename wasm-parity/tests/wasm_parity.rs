@@ -66,7 +66,7 @@ fn vectors_in_cosmwasm_vm() {
     let doc = vectors();
     let manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(root().join(MANIFEST)).unwrap()).unwrap();
-    let mut committed: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut committed: BTreeMap<String, (String, String, String)> = BTreeMap::new();
     for n in manifest["nets"].as_array().unwrap() {
         for v in n["vectors"].as_array().unwrap() {
             committed.insert(
@@ -74,6 +74,7 @@ fn vectors_in_cosmwasm_vm() {
                 (
                     v["result"].as_str().unwrap().to_string(),
                     v["contract"].as_str().unwrap().to_string(),
+                    v["not_a_call"].as_str().unwrap_or_default().to_string(),
                 ),
             );
         }
@@ -99,10 +100,16 @@ fn vectors_in_cosmwasm_vm() {
         if let Class::Disagree(d) = &run.class {
             failures.push(format!("{}: {d}", run.name));
         }
-        if let Some((result, contract)) = committed.get(&run.name) {
-            if (result.as_str(), contract.as_str()) != (run.class.result(), run.contract.as_str()) {
+        if let Some((result, contract, class)) = committed.get(&run.name) {
+            let ours = match &run.class {
+                Class::NotACall(c) => c.as_str(),
+                _ => "",
+            };
+            if (result.as_str(), contract.as_str(), class.as_str())
+                != (run.class.result(), run.contract.as_str(), ours)
+            {
                 failures.push(format!(
-                    "{}: cosmwasm-vm says {} ({}), cw-multi-test said {result} ({contract})",
+                    "{}: cosmwasm-vm says {} ({}) {ours}, cw-multi-test said {result} ({contract}) {class}",
                     run.name,
                     run.class.result(),
                     run.contract

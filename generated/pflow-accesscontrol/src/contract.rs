@@ -12,7 +12,7 @@ use crate::msg::{
 };
 use crate::pflow;
 use crate::state::{
-    load_role_admin, load_roles, read_role_admin, read_roles, store_roles, ROLES, ROLE_ADMIN, SEQ,
+    load_role_admin, load_roles, read_role_admin, read_roles, store_roles, ROLES, ROLE_ADMIN,
 };
 use crate::{MODEL_CID, MODEL_NAME, MODEL_VERSION};
 
@@ -25,7 +25,6 @@ pub fn instantiate(
     _info: MessageInfo,
     mut msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
-    SEQ.save(deps.storage, &0)?;
     msg.default_admin = pflow::valid_addr(deps.api, "defaultAdmin", msg.default_admin)?;
     store_roles(
         deps.storage,
@@ -35,7 +34,37 @@ pub fn instantiate(
     )?;
     Ok(Response::new()
         .add_attribute("action", "instantiate")
-        .add_attribute("pflow_cid", MODEL_CID))
+        .add_attribute("pflow_cid", MODEL_CID)
+        .add_event(
+            Event::new("RoleAdminChanged")
+                .add_attribute(
+                    "role",
+                    pflow::value(
+                        Ok(String::from(
+                            "0x0000000000000000000000000000000000000000000000000000000000000000",
+                        )),
+                        "instantiate",
+                    )?,
+                )
+                .add_attribute(
+                    "previousAdminRole",
+                    pflow::value(
+                        Ok(String::from(
+                            "0x0000000000000000000000000000000000000000000000000000000000000000",
+                        )),
+                        "instantiate",
+                    )?,
+                )
+                .add_attribute(
+                    "newAdminRole",
+                    pflow::value(
+                        Ok(String::from(
+                            "0x0000000000000000000000000000000000000000000000000000000000000000",
+                        )),
+                        "instantiate",
+                    )?,
+                ),
+        ))
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
@@ -60,7 +89,7 @@ pub fn execute(
 }
 
 fn guard_failed(action: &str, clause: u32, expr: &str) -> ContractError {
-    ContractError::GuardFailed {
+    ContractError::PflowGuardFalse {
         action: action.into(),
         clause,
         expr: expr.into(),
@@ -86,7 +115,7 @@ pub fn execute_grant_role(
     let needed_role: String = match read_role_admin(st, Ok(role.clone())) {
         Ok(r) => r,
         Err(pflow::Gx::Eval(detail)) => {
-            return Err(ContractError::GuardError {
+            return Err(ContractError::PflowGuardError {
                 action: "grantRole".into(),
                 detail,
             })
@@ -125,7 +154,7 @@ pub fn execute_grant_role(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "grantRole".into(),
             detail,
         });
@@ -135,13 +164,10 @@ pub fn execute_grant_role(
     // roles[role][account] = true
     store_roles(deps.storage, &role, &account, true)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "grantRole")
         .add_event(
             Event::new("RoleGranted")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("role", role.clone())
                 .add_attribute("account", account.clone())
                 .add_attribute("sender", caller.clone()),
@@ -168,7 +194,7 @@ pub fn execute_revoke_role(
     let needed_role: String = match read_role_admin(st, Ok(role.clone())) {
         Ok(r) => r,
         Err(pflow::Gx::Eval(detail)) => {
-            return Err(ContractError::GuardError {
+            return Err(ContractError::PflowGuardError {
                 action: "revokeRole".into(),
                 detail,
             })
@@ -203,7 +229,7 @@ pub fn execute_revoke_role(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "revokeRole".into(),
             detail,
         });
@@ -213,13 +239,10 @@ pub fn execute_revoke_role(
     // roles[role][account] = zero
     store_roles(deps.storage, &role, &account, false)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "revokeRole")
         .add_event(
             Event::new("RoleRevoked")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("role", role.clone())
                 .add_attribute("account", account.clone())
                 .add_attribute("sender", caller.clone()),
@@ -281,7 +304,7 @@ pub fn execute_renounce_role(
         }
     }
     if let Some((_, detail)) = guard_error {
-        return Err(ContractError::GuardError {
+        return Err(ContractError::PflowGuardError {
             action: "renounceRole".into(),
             detail,
         });
@@ -291,13 +314,10 @@ pub fn execute_renounce_role(
     // roles[role][callerConfirmation] = zero
     store_roles(deps.storage, &role, &caller_confirmation, false)?;
 
-    let seq = SEQ.may_load(deps.storage)?.unwrap_or_default() + 1;
-    SEQ.save(deps.storage, &seq)?;
     let response = Response::new()
         .add_attribute("action", "renounceRole")
         .add_event(
             Event::new("RoleRevoked")
-                .add_attribute("seq", seq.to_string())
                 .add_attribute("role", role.clone())
                 .add_attribute("account", caller_confirmation.clone())
                 .add_attribute("sender", caller.clone()),
@@ -316,10 +336,22 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         }),
         QueryMsg::Roles { key0, key1 } => to_json_binary(&load_roles(deps.storage, &key0, &key1)?),
         QueryMsg::RoleAdmin { key0 } => to_json_binary(&load_role_admin(deps.storage, &key0)?),
+        QueryMsg::HasRole { role, account } => to_json_binary(&oz_has_role(deps, role, account)?),
+        QueryMsg::GetRoleAdmin { role } => to_json_binary(&oz_get_role_admin(deps, role)?),
         QueryMsg::SupportsInterface { interface_id } => {
             to_json_binary(&INTERFACES.contains(&interface_id.to_ascii_lowercase().as_str()))
         }
     }
+}
+
+/// `hasRole(bytes32 role, address account) returns (bool)`: OpenZeppelin `AccessControl.hasRole`.
+fn oz_has_role(deps: Deps, role: String, account: String) -> StdResult<bool> {
+    load_roles(deps.storage, &role, &account)
+}
+
+/// `getRoleAdmin(bytes32 role) returns (bytes32)`: OpenZeppelin `AccessControl.getRoleAdmin`: `DEFAULT_ADMIN_ROLE` (the zero bytes32) when none is set.
+fn oz_get_role_admin(deps: Deps, role: String) -> StdResult<String> {
+    load_role_admin(deps.storage, &role)
 }
 
 /// The ERC-165 interface ids `SupportsInterface` reports.

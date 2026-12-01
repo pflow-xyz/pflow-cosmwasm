@@ -10,7 +10,7 @@
 //! change to one contract re-runs only its own target.
 //!
 //! Every vector must agree, or be listed in `conformance/skip.json` with the
-//! kind it is (and every listed vector of this net must run). The manifest
+//! kind it is (a not_a_call vector with its shared class) (and every listed vector of this net must run). The manifest
 //! and the README's parity table stay with the whole-file test.
 
 use std::collections::BTreeMap;
@@ -108,6 +108,17 @@ fn every_vector_of_the_net() {
         };
         match (kind, listed.get(&run.name)) {
             (None, None) => {}
+            (Some("not_a_call"), Some(x)) if x["kind"] == "not_a_call" => {
+                let Class::NotACall(c) = &run.class else {
+                    unreachable!()
+                };
+                if x["class"].as_str() != Some(c.as_str()) {
+                    failures.push(format!(
+                        "{}: not a call as {c}, skip.json says {}",
+                        run.name, x["class"]
+                    ));
+                }
+            }
             (Some(k), Some(x)) if x["kind"] == k => {}
             (Some(k), Some(x)) => {
                 failures.push(format!("{}: {k}, skip.json says {}", run.name, x["kind"]))
