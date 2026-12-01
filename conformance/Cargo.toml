@@ -1,0 +1,25 @@
+[package]
+name = "pflow-cosmwasm-conformance"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "The generated contracts against pflow-cel's conformance vectors, in cw-multi-test"
+
+[dependencies]
+
+[dev-dependencies]
+cosmwasm-std = { version = "=3.0.11", features = ["std"] }
+cw-multi-test = "=3.0.1"
+cw-storage-plus = "=3.0.1"
+pflow-cosmwasm = { path = ".." }
+serde_json = "1"
+sha2 = "0.10"
+# The contracts the supported nets compile to (checked by the test itself).
+pflow-bitwrap-erc20 = { path = "../generated/bitwrap-erc20" }
+pflow-bitwrap-erc721 = { path = "../generated/bitwrap-erc721" }
+pflow-bitwrap-erc1155 = { path = "../generated/bitwrap-erc1155" }
+pflow-go-pflow-erc20 = { path = "../generated/go-pflow-erc20" }
+pflow-go-pflow-erc721 = { path = "../generated/go-pflow-erc721" }
+pflow-go-pflow-erc1155 = { path = "../generated/go-pflow-erc1155" }
+pflow-cel-gate = { path = "../generated/cel-gate" }

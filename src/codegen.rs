@@ -4,10 +4,11 @@ use std::fmt::Write as _;
 
 use pflow_tokenmodel::{ArcType, Schema};
 
-use crate::guard::{BinOp, Expr};
+use crate::guard::{self, Node};
 use crate::ir::{ActionIr, Effect, Ir, Operand, StateIr};
 use crate::types::{Scalar, StateTy};
 use crate::{camel, snake, Error, File, Options};
+use pflow_tokenmodel::guard::parser::binary_precedence;
 
 /// Versions the generated crate pins; `make verify` builds against exactly
 /// these (and Cargo.lock).
@@ -562,14 +563,9 @@ pub fn uint_key(k: &[u8]) -> StdResult<Uint256> {
     )
 }
 
-fn prec(op: BinOp) -> u8 {
-    match op {
-        BinOp::Or => 1,
-        BinOp::And => 2,
-        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 3,
-        BinOp::Add | BinOp::Sub => 5,
-        BinOp::Mul => 6,
-    }
+/// Binding strength in the guard grammar (and Rust's, for these operators).
+fn prec(op: &str) -> u8 {
+    binary_precedence(op).expect("parser emits binary operators only")
 }
 
 struct Rx<'a> {
@@ -589,26 +585,26 @@ impl Rx<'_> {
         )
     }
 
-    fn wrap(&self, e: &Expr) -> String {
+    fn wrap(&self, e: &Node) -> String {
         match e {
-            Expr::Bin(..) => format!("({})", self.rx(e)),
+            Node::Binary { .. } => format!("({})", self.rx(e)),
             _ => self.rx(e),
         }
     }
 
     /// A Rust expression for a typed guard expression (`st` is the storage).
-    fn rx(&self, e: &Expr) -> String {
+    fn rx(&self, e: &Node) -> String {
         match e {
-            Expr::Num(n) => format!("Uint256::from({n}u128)"),
-            Expr::Bool(b) => b.to_string(),
-            Expr::Call(..) => "\"\"".into(), // address(0)
-            Expr::Ident(n) if n == "caller" => "caller".into(),
-            Expr::Ident(n) => match self.ir.state(n) {
+            Node::Number(n) => format!("Uint256::from({}u128)", guard::int(*n)),
+            Node::Bool(b) => b.to_string(),
+            Node::Call { .. } => "\"\"".into(), // address(0)
+            Node::Identifier(n) if n == "caller" => "caller".into(),
+            Node::Identifier(n) => match self.ir.state(n) {
                 Some(s) => format!("load_{}(st)?", snake(&s.id).trim_end_matches('_')),
                 None => snake(n),
             },
-            Expr::Index(..) => {
-                let (root, keys) = e.index_chain().expect("typed");
+            Node::Index { .. } => {
+                let (root, keys) = guard::index_chain(e).expect("typed");
                 let s = self.ir.state(root).expect("typed");
                 let mut args = String::new();
                 for (k, kt) in keys.iter().zip(s.ty.keys()) {
@@ -623,37 +619,41 @@ impl Rx<'_> {
                 }
                 format!("load_{}(st{args})?", snake(&s.id).trim_end_matches('_'))
             }
-            Expr::Not(x) => format!("!{}", self.wrap(x)),
-            Expr::Bin(op, l, r) => match op {
-                BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                    let m = match op {
-                        BinOp::Add => "checked_add",
-                        BinOp::Sub => "checked_sub",
+            Node::Unary { operand, .. } => format!("!{}", self.wrap(operand)), // `!`: typing admits no other
+            Node::Binary { op, left, right } => match op.as_str() {
+                "+" | "-" | "*" => {
+                    let m = match op.as_str() {
+                        "+" => "checked_add",
+                        "-" => "checked_sub",
                         _ => "checked_mul",
                     };
                     format!(
                         "{}.{m}({}).map_err(|_| {})?",
-                        self.wrap(l),
-                        self.rx(r),
+                        self.wrap(left),
+                        self.rx(right),
                         self.fail()
                     )
                 }
-                BinOp::Eq | BinOp::Ne if l.is_zero_address() || r.is_zero_address() => {
+                "==" | "!=" if guard::is_zero_address(left) || guard::is_zero_address(right) => {
                     // x == address(0): the empty string.
-                    let x = if l.is_zero_address() { r } else { l };
-                    let neg = if *op == BinOp::Ne { "!" } else { "" };
+                    let x = if guard::is_zero_address(left) {
+                        right
+                    } else {
+                        left
+                    };
+                    let neg = if op == "!=" { "!" } else { "" };
                     format!("{neg}{}.is_empty()", self.wrap(x))
                 }
                 _ => {
                     // Parenthesise a side only where Rust's precedence (the
                     // guard language's) needs it, and && inside ||.
-                    let side = |x: &Expr, right: bool| match x {
-                        Expr::Bin(xop, ..) => {
-                            let (p, xp) = (prec(*op), prec(*xop));
+                    let side = |x: &Node, right: bool| match x {
+                        Node::Binary { op: xop, .. } => {
+                            let (p, xp) = (prec(op), prec(xop));
                             if xp < p
                                 || (right && xp == p)
-                                || (*op == BinOp::Or && *xop == BinOp::And)
-                                || (op.is_comparison() && xop.is_comparison())
+                                || (op == "||" && xop == "&&")
+                                || (guard::is_comparison(op) && guard::is_comparison(xop))
                             {
                                 format!("({})", self.rx(x))
                             } else {
@@ -662,9 +662,11 @@ impl Rx<'_> {
                         }
                         _ => self.rx(x),
                     };
-                    format!("{} {} {}", side(l, false), op.symbol(), side(r, true))
+                    format!("{} {op} {}", side(left, false), side(right, true))
                 }
             },
+            // guard::parse refuses the rest before typing.
+            other => unreachable!("untyped guard node {other}"),
         }
     }
 }
@@ -732,17 +734,20 @@ fn action_fn(ir: &Ir, a: &ActionIr) -> String {
                 ir,
                 action: &a.id,
                 clause: i,
-                clause_text: c.to_string(),
+                clause_text: guard::text(c).to_string(),
             };
             let cond = rx.rx(c);
             let cond = match c {
-                Expr::Bin(BinOp::Ne, l, r) if l.is_zero_address() || r.is_zero_address() => {
+                Node::Binary { op, left, right }
+                    if op == "!="
+                        && (guard::is_zero_address(left) || guard::is_zero_address(right)) =>
+                {
                     cond.trim_start_matches('!').to_string()
                 }
-                Expr::Bin(..) if cond.starts_with('!') || cond.ends_with(".is_empty()") => {
+                Node::Binary { .. } if cond.starts_with('!') || cond.ends_with(".is_empty()") => {
                     format!("!{cond}")
                 }
-                Expr::Bin(..) => format!("!({cond})"),
+                Node::Binary { .. } => format!("!({cond})"),
                 _ => format!("!{cond}"),
             };
             let _ = write!(

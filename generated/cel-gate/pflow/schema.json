@@ -1,0 +1,84 @@
+{
+  "name": "Gate",
+  "states": [
+    {
+      "id": "ready",
+      "kind": "token",
+      "initial": 2,
+      "type": "int"
+    },
+    {
+      "id": "done",
+      "kind": "token",
+      "type": "int"
+    },
+    {
+      "id": "lock",
+      "kind": "token",
+      "type": "int"
+    },
+    {
+      "id": "permit",
+      "kind": "token",
+      "initial": 2,
+      "type": "int"
+    }
+  ],
+  "actions": [
+    {
+      "id": "step"
+    },
+    {
+      "id": "pair"
+    },
+    {
+      "id": "cycle"
+    },
+    {
+      "id": "refill"
+    }
+  ],
+  "arcs": [
+    {
+      "source": "ready",
+      "target": "step"
+    },
+    {
+      "source": "step",
+      "target": "done"
+    },
+    {
+      "source": "lock",
+      "target": "step",
+      "type": "inhibitor"
+    },
+    {
+      "source": "permit",
+      "target": "step",
+      "weight": 2,
+      "type": "read"
+    },
+    {
+      "source": "ready",
+      "target": "pair",
+      "weight": 2
+    },
+    {
+      "source": "pair",
+      "target": "done",
+      "weight": 2
+    },
+    {
+      "source": "ready",
+      "target": "cycle"
+    },
+    {
+      "source": "cycle",
+      "target": "ready"
+    },
+    {
+      "source": "refill",
+      "target": "ready"
+    }
+  ]
+}

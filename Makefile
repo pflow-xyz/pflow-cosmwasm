@@ -6,18 +6,21 @@
 #   clippy          clippy -D warnings, all targets
 #   test            unit tests, the pflow-tokenmodel Runtime cross-check, and every
 #                   generated contract's cw-multi-test parity tests
+#   conformance     pflow-cel's conformance vectors (sha256-pinned) against the
+#                   contracts in cw-multi-test; skips only what conformance/skip.json lists
 #   wasm            build every contract to wasm32, lower it for the CosmWasm VM, cosmwasm-check
 #   wasm-parity     the same parity walks against those .wasm files, executed in cosmwasm-vm
-#   mutants         four contracts broken on purpose: each one's parity tests must fail
+#   mutants         contracts broken on purpose: their parity tests, or the
+#                   conformance vectors, must fail
 #
 # The toolchain is pinned in rust-toolchain.toml, dependencies by Cargo.lock (--locked).
 
 EXAMPLES := $(basename $(notdir $(wildcard examples/*.json)))
 CARGO := cargo
 
-.PHONY: verify tools fmt check-generated gen-into-regen clippy test wasm wasm-parity mutants regen clean
+.PHONY: verify tools fmt check-generated gen-into-regen clippy test conformance wasm wasm-parity mutants regen clean
 
-verify: tools fmt check-generated clippy test mutants wasm wasm-parity
+verify: tools fmt check-generated clippy test conformance mutants wasm wasm-parity
 	@echo "verify: OK ($(EXAMPLES))"
 
 tools:
@@ -30,7 +33,11 @@ clippy:
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 
 test:
-	$(CARGO) test --workspace --locked
+	$(CARGO) test --workspace --locked --exclude pflow-cosmwasm-conformance
+
+# Prints one line per vector: what pflow-cel expects, what the contract did.
+conformance:
+	$(CARGO) test --locked -p pflow-cosmwasm-conformance -- --nocapture --test-threads 1
 
 mutants:
 	./scripts/mutants.sh

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use pflow_metamodel::{AccessControl, AccessRule};
 use pflow_tokenmodel::{Runtime, Schema};
 
-use crate::guard::{BinOp, Expr};
+use crate::guard::{self, Node};
 use crate::ir::{ActionIr, Effect, Ir, Operand};
 use crate::types::{Scalar, StateTy};
 
@@ -182,16 +182,16 @@ impl Reference {
     }
 
     /// Evaluates a typed guard expression.
-    pub fn eval(&self, e: &Expr, caller: &str, args: &BTreeMap<String, Val>) -> Option<Val> {
+    pub fn eval(&self, e: &Node, caller: &str, args: &BTreeMap<String, Val>) -> Option<Val> {
         Some(match e {
-            Expr::Num(n) => Val::Uint(*n),
-            Expr::Bool(b) => Val::Bool(*b),
+            Node::Number(n) => Val::Uint(guard::int(*n)),
+            Node::Bool(b) => Val::Bool(*b),
             // sum(m) / sum(m[k]): every entry of the map under that prefix
             // (constraints only; typing refuses it in a guard).
-            Expr::Call(f, xs) if f == "sum" && xs.len() == 1 => {
+            Node::Call { func, args: xs } if func == "sum" && xs.len() == 1 => {
                 let (root, keys) = match &xs[0] {
-                    Expr::Ident(n) => (n.as_str(), Vec::new()),
-                    other => other.index_chain()?,
+                    Node::Identifier(n) => (n.as_str(), Vec::new()),
+                    other => guard::index_chain(other)?,
                 };
                 let mut prefix = Vec::new();
                 for k in keys {
@@ -205,30 +205,33 @@ impl Reference {
                 }
                 Val::Uint(total)
             }
-            Expr::Call(..) => Val::Addr(String::new()), // address(0): the only call typing admits
-            Expr::Ident(n) if n == "caller" => Val::Addr(caller.to_string()),
-            Expr::Ident(n) => match args.get(n) {
+            Node::Call { .. } => Val::Addr(String::new()), // address(0): the only call typing admits
+            Node::Identifier(n) if n == "caller" => Val::Addr(caller.to_string()),
+            Node::Identifier(n) => match args.get(n) {
                 Some(v) => v.clone(),
                 None => self.load(n, &[]),
             },
-            Expr::Index(..) => {
-                let (root, keys) = e.index_chain().expect("typed IR indexes a map");
+            Node::Index { .. } => {
+                let (root, keys) = guard::index_chain(e).expect("typed IR indexes a map");
                 let mut kv = Vec::new();
                 for k in keys {
                     kv.push(self.eval(k, caller, args)?);
                 }
                 self.load(root, &kv)
             }
-            Expr::Not(x) => Val::Bool(!self.eval(x, caller, args)?.boolean()?),
-            Expr::Bin(op, l, r) => {
+            Node::Unary { op, operand } if op == "!" => {
+                Val::Bool(!self.eval(operand, caller, args)?.boolean()?)
+            }
+            Node::Binary { op, left, right } => {
+                let (l, r) = (left.as_ref(), right.as_ref());
                 // && and || short-circuit, as the generated Rust does.
-                if *op == BinOp::And {
+                if op == "&&" {
                     return Some(Val::Bool(
                         self.eval(l, caller, args)?.boolean()?
                             && self.eval(r, caller, args)?.boolean()?,
                     ));
                 }
-                if *op == BinOp::Or {
+                if op == "||" {
                     return Some(Val::Bool(
                         self.eval(l, caller, args)?.boolean()?
                             || self.eval(r, caller, args)?.boolean()?,
@@ -236,21 +239,24 @@ impl Reference {
                 }
                 let a = self.eval(l, caller, args)?;
                 let b = self.eval(r, caller, args)?;
-                match op {
-                    BinOp::Eq => Val::Bool(a == b),
-                    BinOp::Ne => Val::Bool(a != b),
-                    BinOp::Lt => Val::Bool(a.uint()? < b.uint()?),
-                    BinOp::Le => Val::Bool(a.uint()? <= b.uint()?),
-                    BinOp::Gt => Val::Bool(a.uint()? > b.uint()?),
-                    BinOp::Ge => Val::Bool(a.uint()? >= b.uint()?),
+                match op.as_str() {
+                    "==" => Val::Bool(a == b),
+                    "!=" => Val::Bool(a != b),
+                    "<" => Val::Bool(a.uint()? < b.uint()?),
+                    "<=" => Val::Bool(a.uint()? <= b.uint()?),
+                    ">" => Val::Bool(a.uint()? > b.uint()?),
+                    ">=" => Val::Bool(a.uint()? >= b.uint()?),
                     // Arithmetic overflow inside a guard: the contract's
                     // checked op fails the clause, so this gives None.
-                    BinOp::Add => Val::Uint(a.uint()?.checked_add(b.uint()?)?),
-                    BinOp::Sub => Val::Uint(a.uint()?.checked_sub(b.uint()?)?),
-                    BinOp::Mul => Val::Uint(a.uint()?.checked_mul(b.uint()?)?),
-                    BinOp::And | BinOp::Or => unreachable!(),
+                    "+" => Val::Uint(a.uint()?.checked_add(b.uint()?)?),
+                    "-" => Val::Uint(a.uint()?.checked_sub(b.uint()?)?),
+                    "*" => Val::Uint(a.uint()?.checked_mul(b.uint()?)?),
+                    // guard::parse refuses / and %.
+                    _ => return None,
                 }
             }
+            // guard::parse refuses the rest.
+            _ => return None,
         })
     }
 
