@@ -5,7 +5,7 @@
 //!   vector's net, or why none does;
 //! - [`manifest`]: the ontology's realizations manifest for the canonical
 //!   standards (`ontology/cosmwasm.json`, `pflow-contract-manifest` format
-//!   1.1, stackdump/ontology-pflow-xyz `docs/contract-manifest.md`): for
+//!   1.2, stackdump/ontology-pflow-xyz `docs/contract-manifest.md`): for
 //!   every net element what the contract realizes it with, read off the
 //!   generator's IR (nothing is matched against the emitted text), and
 //!   every vector's standing against the contract;
@@ -18,7 +18,8 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use pflow_cosmwasm::ir::{self, Access, Ir};
+use pflow_cosmwasm::codegen::effect_doc;
+use pflow_cosmwasm::ir::{self, Access, Effect, Ir};
 use pflow_cosmwasm::{camel, snake, standard_dir, Options, Schema};
 use pflow_cosmwasm_harness::vectors::{Class, Run};
 use pflow_tokenmodel::standards::{self, Standard};
@@ -34,8 +35,11 @@ pub const SKIP: &str = include_str!("../skip.json");
 /// The realizations manifest, relative to the repository root.
 pub const MANIFEST: &str = "ontology/cosmwasm.json";
 
-/// The format version the manifest is written in (`"version": 1.1`).
-pub const VERSION: f64 = 1.1;
+/// The format version the manifest is written in (`"version": 1.2`): 1.2
+/// adds the artifact kinds `cosmwasm.query` (a view, or an interface
+/// `QueryMsg::SupportsInterface` reports), `cosmwasm.statement` (an arc's
+/// storage update) and `cosmwasm.constant` (a role id's literal).
+pub const VERSION: f64 = 1.2;
 
 /// The repository root.
 pub fn root() -> PathBuf {
@@ -114,9 +118,49 @@ fn row_key(v: &Value, first: &str) -> (String, String, String) {
     (s(first), s("artifact_kind"), s("symbol"))
 }
 
-/// What the contract of standard `s` realizes, element by element.
-fn realizations(s: &Standard, ir: &Ir, lib: &str, dir: &str) -> Vec<Value> {
+/// The arc an effect is, by the format's arc id: the place and the
+/// transition, in the arc's direction, with `~k` for the k-th arc between
+/// the same pair (`seen` counts the pairs met so far, in effect order).
+fn arc_local(
+    a: &str,
+    e: &Effect,
+    seen: &mut std::collections::BTreeMap<(String, String), usize>,
+) -> String {
+    let input = matches!(
+        e,
+        Effect::TokenIn { .. } | Effect::Sub { .. } | Effect::Clear { .. }
+    );
+    let pair = if input {
+        (e.state().to_string(), a.to_string())
+    } else {
+        (a.to_string(), e.state().to_string())
+    };
+    let k = seen.entry(pair.clone()).or_insert(0);
+    *k += 1;
+    if *k == 1 {
+        format!("{}->{}", pair.0, pair.1)
+    } else {
+        format!("{}->{}~{k}", pair.0, pair.1)
+    }
+}
+
+/// What the contract of standard `s` realizes, element by element; an
+/// event a transition emits that the standard does not declare goes to
+/// `undeclared` as (transition, event, execute function).
+fn realizations(
+    s: &Standard,
+    ir: &Ir,
+    lib: &str,
+    dir: &str,
+    undeclared: &mut Vec<(String, String, String)>,
+) -> Vec<Value> {
     let net = s.id.as_str();
+    let ids: BTreeSet<String> = standards::element_ids(&s.id, &s.schema)
+        .into_iter()
+        .collect();
+    let contract =
+        std::fs::read_to_string(root().join("generated").join(dir).join("src/contract.rs"))
+            .unwrap_or_default();
     let mut rs = Vec::new();
     for st in &ir.states {
         rs.push(row(
@@ -206,19 +250,31 @@ fn realizations(s: &Standard, ir: &Ir, lib: &str, dir: &str) -> Vec<Value> {
                 None,
             ));
         }
-        rs.push(row(
-            el(net, "event", &a.event),
-            "cosmwasm.event",
-            exec.clone(),
-            Some(format!("wasm-{}", a.event)),
-        ));
-        for em in &a.emits {
-            rs.push(row(
-                el(net, "event", &em.event),
-                "cosmwasm.event",
-                exec.clone(),
-                Some(format!("wasm-{}", em.event)),
-            ));
+        for ev in std::iter::once(&a.event).chain(a.emits.iter().map(|em| &em.event)) {
+            let e = el(net, "event", ev);
+            if ids.contains(&e) {
+                rs.push(row(
+                    e,
+                    "cosmwasm.event",
+                    exec.clone(),
+                    Some(format!("wasm-{ev}")),
+                ));
+            } else {
+                undeclared.push((el(net, "transition", &a.id), ev.clone(), exec.clone()));
+            }
+        }
+        // Arcs: each effect is the storage update of one arc (1.2).
+        let mut seen = std::collections::BTreeMap::new();
+        for e in &a.effects {
+            let id = el(net, "arc", &arc_local(&a.id, e, &mut seen));
+            if ids.contains(&id) {
+                rs.push(row(
+                    id,
+                    "cosmwasm.statement",
+                    exec.clone(),
+                    Some(effect_doc(e)),
+                ));
+            }
         }
     }
     for em in &ir.genesis_events {
@@ -229,21 +285,47 @@ fn realizations(s: &Standard, ir: &Ir, lib: &str, dir: &str) -> Vec<Value> {
             Some(format!("wasm-{}", em.event)),
         ));
     }
+    // Views and ERC-165 interfaces: the query surface (1.2).
+    for v in &ir.views {
+        rs.push(row(
+            el(net, "view", &v.name),
+            "cosmwasm.query",
+            format!("{lib}::msg::QueryMsg::{}", camel(&v.name)),
+            Some(format!("returns {}", v.returns)),
+        ));
+    }
+    for (name, iid) in &ir.interfaces {
+        rs.push(row(
+            el(net, "interface", name),
+            "cosmwasm.query",
+            format!("{lib}::msg::QueryMsg::SupportsInterface"),
+            Some(format!("interface_id == \"{iid}\" /* {name} */")),
+        ));
+    }
+    // Roles: the bytes32 id, as the literal the contract writes (1.2).
+    for r in &s.schema.roles {
+        let lit = format!("\"{}\"", r.id);
+        if contract.contains(&lit) {
+            rs.push(row(
+                el(net, "role", &r.name),
+                "cosmwasm.constant",
+                format!("{lib}::contract"),
+                Some(lit),
+            ));
+        }
+    }
     rs
 }
 
 /// Why an element no row realizes has none.
 fn gap_reason(kind: &str, local: &str, lib: &str) -> String {
     match kind {
-        "arc" => "an arc is a storage update inside its transition's execute function; format 1.1 has no CosmWasm artifact kind for a statement".into(),
+        "arc" => "no storage update in its transition's execute function is this arc".into(),
         "constraint" => "an invariant over every key of a place: not checked on chain; the conformance vectors check it firing by firing".into(),
-        "role" => "a role is its bytes32 id, a literal in the contract; format 1.1 has no CosmWasm artifact kind for a constant".into(),
-        "view" => format!(
-            "realized as {lib}::msg::QueryMsg::{}; format 1.1 has no CosmWasm artifact kind for a query",
-            camel(local)
-        ),
+        "role" => format!("the contract ({lib}::contract) never writes this role's bytes32 id: no transition's access or guard names it, and no genesis grants it"),
+        "view" => format!("no {lib}::msg::QueryMsg variant is the view {local}"),
         "interface" => format!(
-            "reported by {lib}::msg::QueryMsg::SupportsInterface; format 1.1 has no CosmWasm artifact kind for a query"
+            "{lib}::msg::QueryMsg::SupportsInterface does not report it"
         ),
         "event" => "declared, and no transition of the net emits it".into(),
         _ => "the generated contract has nothing for it".into(),
@@ -261,7 +343,8 @@ fn net_entry(s: &Standard, runs: &[Run], suite: &str) -> Value {
                 "file": null, "realizations": [], "extras": [], "gaps": [], "vectors": []})
         }
     };
-    let mut rs = realizations(s, &ir, &lib, &dir);
+    let mut undeclared = Vec::new();
+    let mut rs = realizations(s, &ir, &lib, &dir, &mut undeclared);
     rs.sort_by_key(|a| row_key(a, "element"));
     rs.dedup();
     let realized: BTreeSet<String> = rs
@@ -305,6 +388,11 @@ fn net_entry(s: &Standard, runs: &[Run], suite: &str) -> Value {
             &format!("state::META_{}", snake(&m.name).to_ascii_uppercase()),
             "a deployment parameter only the declared views read",
         ));
+    }
+    for (t, ev, exec) in undeclared {
+        extras.push(json!({"attached_to": t, "artifact_kind": "cosmwasm.event",
+            "symbol": exec, "text": format!("wasm-{ev}"),
+            "note": format!("the event {ev} the transition emits, which the standard does not declare (no #event:{ev} element)")}));
     }
     extras.sort_by_key(|a| row_key(a, "attached_to"));
     let mut vs: Vec<Value> = runs
