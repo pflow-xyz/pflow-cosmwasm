@@ -120,3 +120,34 @@ fn vectors_in_cosmwasm_vm() {
     eprintln!("vectors in cosmwasm-vm: {tally:?}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Conformance v6 in cosmwasm-vm: every trace of every routed net, on the
+/// built `.wasm`, state carried (`vectors::run_trace`).
+#[test]
+#[ignore = "needs the contracts built: make wasm-parity"]
+fn traces_in_cosmwasm_vm() {
+    let doc = vectors();
+    let mut wasms: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut routes: BTreeMap<String, Route> = BTreeMap::new();
+    let mut failures = Vec::new();
+    let (mut traces, mut steps) = (0, 0);
+    for t in doc["traces"].as_array().unwrap() {
+        let net = t["net"].as_str().unwrap().to_string();
+        let r = routes
+            .entry(net.clone())
+            .or_insert_with(|| route(&doc, &net))
+            .clone();
+        let (dir, schema) = match r {
+            Route::Standard { dir, schema } | Route::Example { dir, schema } => (dir, schema),
+            _ => continue,
+        };
+        let wasm = wasms.entry(dir.clone()).or_insert_with(|| wasm_of(&dir));
+        let ir = ir::build(&schema).unwrap();
+        let run = runner::run_trace(&ir, &schema, &doc, t, &|d: &Deploy| VmChain::new(wasm, d));
+        traces += 1;
+        steps += run.steps;
+        failures.extend(run.failures);
+    }
+    eprintln!("traces in cosmwasm-vm: {traces} traces, {steps} steps");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -319,10 +319,7 @@ pub fn run<C: Chain>(
         &pflow_tokenmodel::standards::walk::genesis_args(),
         &mut addrs,
     );
-    let mut chain = make(&Deploy {
-        init,
-        receiver: tx0.wants_receiver_at.clone(),
-    });
+    let mut chain = make(&Deploy::new(init, tx0.wants_receiver_at.clone()));
     let info = chain.info();
     let tx = prepare(
         ir,
@@ -495,4 +492,304 @@ pub fn run<C: Chain>(
         (Err(e), _) => Class::Disagree(e),
     };
     out
+}
+
+/// One trace's run: conformance v6 (`traces`, `invariants`).
+#[derive(Debug, Clone, Default)]
+pub struct TraceRun {
+    pub name: String,
+    pub net: String,
+    pub steps: usize,
+    pub valid: usize,
+    pub refused: usize,
+    /// Refused steps this backend cannot send (`not_a_call`).
+    pub skipped: usize,
+    pub failures: Vec<String>,
+}
+
+/// Replays trace `t` of `doc` on one deployment, the state carried from
+/// step to step. After every step the contract's own `Marking {}` must be
+/// the net's (the step's marking after a valid one, the marking as it was
+/// after a refused one), a refused step must be refused the way the net
+/// says (kind, place, custom error), and every invariant of the net must
+/// hold over the contract's marking.
+pub fn run_trace<C: Chain>(
+    ir: &Ir,
+    standard: &Schema,
+    doc: &Value,
+    t: &Value,
+    make: &dyn Fn(&Deploy) -> C,
+) -> TraceRun {
+    use pflow_tokenmodel::invariants::{self, Invariant, Term};
+    let name = t["name"].as_str().expect("name").to_string();
+    let net_id = t["net"].as_str().expect("net").to_string();
+    let net = net_of(doc, &net_id);
+    let s = &net.schema;
+    let mut out = TraceRun {
+        name: name.clone(),
+        net: net_id.clone(),
+        ..Default::default()
+    };
+    let invs: Vec<Invariant> = doc["invariants"]
+        .as_array()
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter(|i| i["net"].as_str() == Some(net_id.as_str()))
+        .map(|i| Invariant {
+            id: i["id"].as_str().unwrap_or_default().to_string(),
+            terms: i["terms"]
+                .as_array()
+                .unwrap_or(&Vec::new())
+                .iter()
+                .map(|x| Term {
+                    place: x["place"].as_str().unwrap_or_default().to_string(),
+                    weight: x["weight"].as_i64().unwrap_or(0),
+                    count: x["agg"] == "count",
+                })
+                .collect(),
+            total: i["total"].as_i64().unwrap_or(0).into(),
+        })
+        .collect();
+    let steps = t["steps"].as_array().expect("steps");
+    let mut addrs = Addrs::new();
+    let mut cur = firing::canonical(s, &obj(&t["initial"]));
+
+    // The receiver contracts the steps' callbacks answer at.
+    let mut receivers: Vec<String> = Vec::new();
+    let probe = ChainInfo {
+        chain_id: String::new(),
+        contract: contract_addr(),
+        receiver: None,
+    };
+    for st in steps {
+        let tr = st["transition"].as_str().unwrap_or_default();
+        let b = obj(&st["bindings"]);
+        let tx = prepare(
+            ir,
+            s,
+            &cur,
+            tr,
+            &b,
+            DEFAULT_TIME,
+            &probe,
+            &mut addrs,
+            Mode::Vector,
+        );
+        if let Some(r) = tx.wants_receiver_at {
+            if !receivers.contains(&r) {
+                receivers.push(r);
+            }
+        }
+    }
+    let init = bridge::instantiate_msg(
+        ir,
+        &pflow_tokenmodel::standards::walk::genesis_args(),
+        &mut addrs,
+    );
+    let mut first = receivers.iter().cloned();
+    let mut d = Deploy::new(init, first.next());
+    d.more_receivers = first.collect();
+    let mut chain = make(&d);
+    let marking = |chain: &mut C, addrs: &Addrs| -> Result<Marking, String> {
+        let q = chain.query(&json!({ "marking": {} }));
+        bridge::marking_of(ir, s, &q, addrs)
+    };
+    let check = |chain: &mut C,
+                 addrs: &Addrs,
+                 want: &Marking,
+                 what: &str,
+                 out: &mut TraceRun|
+     -> bool {
+        match marking(chain, addrs) {
+            Err(e) => {
+                out.failures.push(format!(
+                    "{name}: {what}: the marking does not read back: {e}"
+                ));
+                false
+            }
+            Ok(got) => {
+                let mut ok = true;
+                if &got != want {
+                    let at = got
+                        .keys()
+                        .chain(want.keys())
+                        .find(|k| got.get(*k) != want.get(*k))
+                        .cloned()
+                        .unwrap_or_default();
+                    out.failures.push(format!(
+                        "{name}: {what}: the contract's marking differs from the net's at {at}: contract {} net {}",
+                        got.get(&at).map(Value::to_string).unwrap_or_default(),
+                        want.get(&at).map(Value::to_string).unwrap_or_default()
+                    ));
+                    ok = false;
+                }
+                for inv in &invs {
+                    if !invariants::holds(inv, &got) {
+                        out.failures.push(format!(
+                            "{name}: {what}: invariant {} is broken over the contract's own marking (= {})",
+                            inv.display(),
+                            invariants::eval(inv, &got)
+                        ));
+                        ok = false;
+                    }
+                }
+                ok
+            }
+        }
+    };
+    if !check(&mut chain, &addrs, &cur, "genesis", &mut out) {
+        return out;
+    }
+    let _ = standard;
+    for (i, st) in steps.iter().enumerate() {
+        out.steps += 1;
+        let tr = st["transition"].as_str().unwrap_or_default().to_string();
+        let want = Want::of_vector(st);
+        let what = format!("step {i} {tr}");
+        if let Some(c) = not_a_call(st) {
+            if want.valid {
+                out.failures.push(format!(
+                    "{name}: {what}: a valid step carries not_a_call ({c})"
+                ));
+            } else {
+                out.skipped += 1;
+            }
+            continue;
+        }
+        let b = obj(&st["bindings"]);
+        let time = vesting_time(ir, &tr, &cur, &b);
+        let info = chain.info();
+        let tx = prepare(ir, s, &cur, &tr, &b, time, &info, &mut addrs, Mode::Vector);
+        if tx.notes.iter().any(|n| matches!(n, Note::Withheld { .. })) {
+            out.failures.push(format!(
+                "{name}: {what}: a binding the contract computes itself is left out"
+            ));
+            break;
+        }
+        // The contract computes some bindings itself: under its values the
+        // net must still say what the step says.
+        let differs: Vec<&Note> = tx
+            .notes
+            .iter()
+            .filter(|n| matches!(n, Note::Differs { .. }))
+            .collect();
+        if !differs.is_empty() {
+            let mut b2 = b.clone();
+            for n in &differs {
+                if let Note::Differs { binding, chain, .. } = n {
+                    b2.insert(binding.clone(), chain.clone());
+                }
+            }
+            let r = firing::propose_firing(&net, &cur, &tr, &b2, &Native);
+            let marking_out = if want.valid {
+                obj(&st["marking"])
+            } else {
+                cur.clone()
+            };
+            let under = Want::of_firing(&r, &firing::canonical(s, &marking_out));
+            if under != want {
+                out.failures.push(format!(
+                    "{name}: {what}: the contract computes a binding the step gives otherwise, and the net then says {:?} not {:?}",
+                    under, want
+                ));
+                break;
+            }
+        }
+        if tx.time > MAX_TIME {
+            out.failures.push(format!(
+                "{name}: {what}: block time {} is past a chain's timestamp",
+                tx.time
+            ));
+            break;
+        }
+        let got = chain.execute(&tx.sender, &tx.msg, tx.time, tx.receiver_accepts);
+        match got {
+            Ok(_) if want.valid => {
+                out.valid += 1;
+                cur = firing::canonical(s, &obj(&st["marking"]));
+                if !check(&mut chain, &addrs, &cur, &what, &mut out) {
+                    break;
+                }
+            }
+            Ok(_) => {
+                out.failures.push(format!(
+                    "{name}: {what}: the contract fired; the net refuses ({} at {})",
+                    want.kind, want.at
+                ));
+                break;
+            }
+            Err(text) if unsendable(&tx.msg, &text) => {
+                if want.valid {
+                    out.failures.push(format!(
+                        "{name}: {what}: a negative uint256 field, but the net fires"
+                    ));
+                    break;
+                }
+                out.skipped += 1;
+            }
+            Err(text) => {
+                let mut r = refusal(&text);
+                if r.kind == "missing_binding" {
+                    if let Some(a) = ir.action(&tr) {
+                        for bd in &a.bindings {
+                            let fields: &[&str] = match bd.source {
+                                Source::Permit { .. } => &["pubkey", "signature"],
+                                Source::Verifier { .. } => &["proof"],
+                                _ => &[],
+                            };
+                            if fields.contains(&r.at.as_str()) {
+                                r.at = bd.name.clone();
+                            }
+                        }
+                    }
+                }
+                let last = text.lines().last().unwrap_or_default().to_string();
+                if want.valid {
+                    out.failures.push(format!(
+                        "{name}: {what}: the contract refused a valid step: {last}"
+                    ));
+                    break;
+                }
+                out.refused += 1;
+                if !agrees(&r, &want.kind, &want.at) {
+                    out.failures.push(format!(
+                        "{name}: {what}: refused with {} at {:?}, the net says {} at {}: {last}",
+                        r.kind, r.at, want.kind, want.at
+                    ));
+                    break;
+                }
+                if r.oz.clone().unwrap_or_default() != want.error {
+                    out.failures.push(format!(
+                        "{name}: {what}: refused with error {:?}, the net names {:?}",
+                        r.oz, want.error
+                    ));
+                    break;
+                }
+                // A refusal leaves the state as it was.
+                if !check(
+                    &mut chain,
+                    &addrs,
+                    &cur,
+                    &format!("{what} (refused)"),
+                    &mut out,
+                ) {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The traces of `doc` for net `net`, in file order.
+pub fn traces_of<'a>(doc: &'a Value, net: &str) -> Vec<&'a Value> {
+    doc["traces"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|t| t["net"].as_str() == Some(net))
+                .collect()
+        })
+        .unwrap_or_default()
 }

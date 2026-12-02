@@ -19,7 +19,7 @@ contract is run against every pflow-cel conformance vector of its net, in
 cw-multi-test and again as built `.wasm` in cosmwasm-vm.
 
 ```sh
-make verify   # fmt, freshness, clippy, parity walks, conformance v5, manifest, mutants, wasm32 + cosmwasm-check, the same in cosmwasm-vm
+make verify   # fmt, freshness, clippy, parity walks, conformance v6 (vectors and traces), manifest, mutants, wasm32 + cosmwasm-check, the same in cosmwasm-vm
 ```
 
 Nothing here deploys anywhere: the contracts run in cw-multi-test and in
@@ -33,7 +33,7 @@ cosmwasm-vm's test instance, locally. Not on crates.io.
 | `fmt`, `clippy` | The generator, the harness and every generated contract are rustfmt-clean and clippy-clean (`-D warnings`). |
 | `check-generated` | `generated/` is exactly what the generator writes today from `standards::all()` and `examples/`. A hand edit or a stale generation fails. |
 | `test` | Generator unit tests, and each contract's generated `tests/parity.rs` in cw-multi-test (the harness is `harness/`): a mixed walk and one walk focused on each transition (three seeds; a focused walk first builds up state, and takes more seeds until its transition fires). At every step pflow and the contract both fire, or both refuse with the same violation kind at the same place, binding or transition **and the same OpenZeppelin error**; the markings are equal; a firing emits the transition's event with exactly its standard attributes (no extra ones), and the `emits` events whose condition holds. At deployment and after every walk: the genesis events, every declared view (`name`, `tokenURI`, ...) over the marking, `supportsInterface`, and every OpenZeppelin-named query (`balanceOf`, `ownerOf`, `hasRole`, ...) at every key the marking holds and at missing ones, against an oracle computed from the marking with OZ's semantics (`harness/src/oz.rs`). Every transition must fire. |
-| `conformance` | pflow-cel's conformance vectors v5 (sha256-pinned), all 666, in cw-multi-test (below). Then `ontology/cosmwasm.json` and this README's parity table are regenerated from the verdicts and must equal the committed ones. Also scripted scenarios no random walk reaches, replayed with the walks' checks (`conformance/tests/scenarios.rs`: AccessControlEnumerable's swap-and-pop when a member other than the last is revoked or renounces, pflow-rs's own script). |
+| `conformance` | pflow-cel's conformance vectors v6 (sha256-pinned): all 666 firings, and the 166 traces (1,484 steps) of the net's bounded reachability graph replayed on one deployment each with the state carried, in cw-multi-test (below). Then `ontology/cosmwasm.json` and this README's parity table are regenerated from the verdicts and must equal the committed ones. Also scripted scenarios no random walk reaches, replayed with the walks' checks (`conformance/tests/scenarios.rs`: AccessControlEnumerable's swap-and-pop when a member other than the last is revoked or renounces, pflow-rs's own script). |
 | `mutants` | Contracts broken on purpose (a clause off by one, `onlyOwner` opened, the wrong clause's OZ error, a receiver's answer read backwards, swap-and-pop forgetting a position (against the scenario), the permit digest changed; and four against the vectors, one of them a `reply` that names a failing effect over the receiver's refusal, which only the v5 `receiver-refuses-effect` vectors catch): the tests must fail. A test that cannot fail checks nothing. |
 | `wasm` | Every contract builds to `wasm32-unknown-unknown` (`--locked`), is lowered for the CosmWasm VM (below) and passes `cosmwasm-check`. |
 | `wasm-parity` | The walks and the vectors again, against those `.wasm` files in cosmwasm-vm 3.0.11 (a receiver and `reply` played by the harness): every vector's verdict must be the one the manifest records from cw-multi-test. |
@@ -47,7 +47,7 @@ cosmwasm-vm's test instance, locally. Not on crates.io.
 | cw-storage-plus, cw-multi-test | 3.0.1 |
 | cosmwasm-check | 3.0.11 |
 | binaryen `wasm-opt` | version_133 |
-| pflow-rs | `ed15370` (main: standards v2.2, conformance v5, manifest 1.2; git rev in `Cargo.toml`) |
+| pflow-rs | `0c80157` (main: standards v2.2, conformance v6, manifest 1.2; git rev in `Cargo.toml`) |
 
 Everything else is pinned by `Cargo.lock`, and every cargo call in the
 Makefile passes `--locked`.
@@ -195,7 +195,7 @@ backend's classes and why are in `conformance/skip.json`). From
 ## Conformance with pflow-cel
 
 `conformance/testdata/conformance.json` is pflow-cel's vector file v5, byte
-for byte (pflow-rs `crates/pflow-cel/testdata` at ed15370, go-pflow
+for byte (pflow-rs `crates/pflow-cel/testdata` at 0c80157, go-pflow
 `cel/testdata`; sha256 `cc41a9b3…`, pinned by the test). A vector gives a
 net, a transition, bindings, `marking_in` and a proposed `marking_out`, and
 says whether that firing is valid, else the violation and, for a standard's

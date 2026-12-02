@@ -9,8 +9,8 @@ description = "The generated contracts against pflow-cel's conformance vectors i
 # Native only (never built for wasm32): see harness/Cargo.toml.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # pflow-rs by exact git rev: the same rev as the generator's.
-pflow-tokenmodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "ed15370caf3819f3aa0f082d7d686fb03b310945" }
-pflow-contract-manifest = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "ed15370caf3819f3aa0f082d7d686fb03b310945" }
+pflow-tokenmodel = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "0c8015773ce066813b50d6b3ff0d8abf34c5b1d9" }
+pflow-contract-manifest = { git = "https://github.com/pflow-xyz/pflow-rs", rev = "0c8015773ce066813b50d6b3ff0d8abf34c5b1d9" }
 pflow-cosmwasm = { path = ".." }
 pflow-cosmwasm-harness = { path = "../harness" }
 serde_json = "1"

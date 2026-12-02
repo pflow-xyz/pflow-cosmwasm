@@ -400,10 +400,7 @@ fn walk_once<C: Chain>(
     let mut rt = Runtime::new(deployed(schema));
     let receiver = walk_receiver(ir, &mut addrs);
     let init = bridge::instantiate_msg(ir, &walk::genesis_args(), &mut addrs);
-    let mut chain = make(&Deploy {
-        init,
-        receiver: receiver.clone(),
-    });
+    let mut chain = make(&Deploy::new(init, receiver.clone()));
     let info = chain.info();
     let marking = |chain: &mut C, addrs: &Addrs| -> pflow_tokenmodel::firing::Marking {
         let q = chain.query(&json!({ "marking": {} }));

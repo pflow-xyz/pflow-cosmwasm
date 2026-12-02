@@ -150,3 +150,32 @@ fn every_vector_of_the_net() {
         failures.join("\n")
     );
 }
+
+/// Conformance v6, on this net's slice: each trace on one deployment, the
+/// state carried (`vectors::run_trace`).
+#[test]
+fn every_trace_of_the_net() {
+    let path = env("CW_CONFORMANCE_VECTORS");
+    let net = env("CW_CONFORMANCE_NET");
+    let doc: Value = serde_json::from_slice(&std::fs::read(&path).expect("read the slice"))
+        .expect("parse the slice");
+    let (dir, schema) = standard(&net);
+    let ir = ir::build(&schema).expect("the committed contract's schema builds");
+    let traces = runner::traces_of(&doc, &net);
+    assert!(!traces.is_empty(), "{net}: no traces");
+    let mut failures = Vec::new();
+    let (mut steps, mut valid, mut refused, mut skipped) = (0, 0, 0, 0);
+    for t in &traces {
+        let run = runner::run_trace(&ir, &schema, &doc, t, &|d: &Deploy| MultiTest::new(code(), d));
+        steps += run.steps;
+        valid += run.valid;
+        refused += run.refused;
+        skipped += run.skipped;
+        failures.extend(run.failures);
+    }
+    println!(
+        "{net} ({dir}): {} traces, {steps} steps: {valid} valid, {refused} refused as the net says, {skipped} not a call",
+        traces.len()
+    );
+    assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+}

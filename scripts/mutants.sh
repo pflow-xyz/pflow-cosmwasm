@@ -20,6 +20,9 @@ MUTANTS=(
   "pflow-erc721|parity|generated/pflow-erc721/src/contract.rs|s/if o\.is_empty\(\) \{/if false \&\& o.is_empty() {/|OZ ownerOf answers address(0) for a token no one owns (no ERC721NonexistentToken)"
   "pflow-accesscontrolenumerable|parity|generated/pflow-accesscontrolenumerable/src/contract.rs|s/index \+ Uint256::one\(\)/index/|OZ getRoleMember reads the net's 1-based slot as 0-based"
   "pflow-cosmwasm-conformance|conformance|generated/pflow-erc1155/src/contract.rs|s/    if !accepted \{/    if let Some(text) = p.effect_error.clone() {\n        return Err(ContractError::Refused { text });\n    }\n    if !accepted {/|reply names a failing effect over the receiver's refusal (conformance v5 receiver-refuses-effect)"
+  "pflow-cosmwasm-conformance|conformance|generated/pflow-erc20/src/contract.rs|s/(\/\/ Arcs: inputs, then outputs\.\n    \/\/ balances\[caller\] -= value\n)/\$1    let pre_to = load_balances(deps.storage, &to)?;\n/; s/(\/\/ balances\[to\] \+= value\n    let v = pflow::credit\(\"balances\", )load_balances\(deps\.storage, &to\)\?/\$1pre_to/|a transfer to yourself credits from a balance read before the debit: tokens appear (conformance v6, state carried)"
+  "pflow-cosmwasm-conformance|conformance|generated/pflow-erc20/src/contract.rs|s/pflow::credit\(\"totalSupply\", load_total_supply\(deps\.storage\)\?, amount\)\?/load_total_supply(deps.storage)? + amount/|mint adds to totalSupply without the int64 bound: a mint to someone else past a full supply wraps nothing and is accepted (conformance v6)"
+  "pflow-cosmwasm-conformance|conformance|generated/pflow-erc20/src/contract.rs|s/(\/\/ allowances\[from\]\[caller\] -= value\n    let v = pflow::debit\(\n        \"allowances\",\n        load_allowances\(deps\.storage, &from, &caller\)\?,\n        value,\n    \)\?;\n    )store_allowances\(deps\.storage, &from, &caller, v\)\?;/\$1if from != caller { store_allowances(deps.storage, &from, &caller, v)?; }/|an owner spending through transferFrom keeps its allowance (conformance v6, state carried)"
 )
 
 failed=0
@@ -38,6 +41,12 @@ for m in "${MUTANTS[@]}"; do
     failed=1
   else
     echo "mutants: caught: $what ($pkg)"
+    if [ "$test" = conformance ]; then
+      # Which suite killed it: the v5 vectors alone, the v6 traces alone.
+      cargo test --quiet --locked -p "$pkg" --test conformance every_vector >/dev/null 2>&1 && v5=survived || v5=killed
+      cargo test --quiet --locked -p "$pkg" --test conformance every_trace >/dev/null 2>&1 && v6=survived || v6=killed
+      echo "mutants:   v5 vectors alone: $v5; v6 traces alone: $v6"
+    fi
   fi
   mv -f "$file.orig" "$file"
   touch "$file"

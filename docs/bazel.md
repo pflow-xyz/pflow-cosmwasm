@@ -15,9 +15,9 @@ row.
   as pflow-rs, so actions share remote-cache keys.
 - **pflow-rs comes in twice, at one rev.** Its crates are a crate_universe
   git dependency: Cargo.lock's git source at the rev Cargo.toml pins
-  (ed15370), so Bazel builds exactly the pflow-tokenmodel,
+  (0c80157), so Bazel builds exactly the pflow-tokenmodel,
   pflow-contract-manifest etc. that cargo does. Its Bazel module is a
-  `bazel_dep(name = "pflow_rs")` + `git_override(commit = ed15370…)`, for
+  `bazel_dep(name = "pflow_rs")` + `git_override(commit = 0c80157…)`, for
   `@pflow_rs//standards:standards.bzl` (`STANDARDS`, `LEGACY_NETS`,
   `standard_id`, `net_slug`, `std_tags`), which `bazel/standards.bzl`
   re-exports beside the CosmWasm-only `standard_dir`; the copied lists are
